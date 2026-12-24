@@ -272,6 +272,12 @@ def test_a_preview_only_track_reports_the_length_of_the_whole_recording(lengths,
     assert provider.resolve(PROFILE + "/song-1").intents[0].duration == seconds
 
 
+def test_a_preview_only_track_is_marked_so_full_uploads_can_go_first():
+    provider, _ = reader([HOME, (RESOLVE, track(1, duration=30000, full_duration=245500))])
+    intent = provider.resolve(PROFILE + "/song-1").intents[0]
+    assert intent.preview_only and intent.duration == 245.5
+
+
 # --- profile tabs
 @pytest.mark.parametrize("path,kind,canonical", [
     ("artist-one/albums", "albums", "artist-one/albums"),

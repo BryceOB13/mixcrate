@@ -175,6 +175,12 @@ class SoundCloudProvider(Extractor):
                                  "or reposts tab.")
         return "track", base + "/".join(parts[:3])
 
+    @staticmethod
+    def _preview_only(t: dict) -> bool:
+        played, whole = t.get("duration") or 0, t.get("full_duration") or 0
+        clipped = any(c.get("snipped") for c in (t.get("media") or {}).get("transcodings") or [])
+        return t.get("policy") == "SNIP" or clipped or 0 < played <= PREVIEW < whole
+
     def _intent(self, t: dict, order: int, album: dict | None = None) -> TrackIntent:
         user = (t.get("user") or {}).get("username") or "Unknown Artist"
         artist, title = split_title(t["title"], t.get("metadata_artist") or user)
@@ -191,8 +197,7 @@ class SoundCloudProvider(Extractor):
         # A preview-only track gives the preview's length as `duration`, the recording's as `full_duration`.
         # Every other track is as long as its stream, whatever `full_duration` says.
         played, whole = t.get("duration") or 0, t.get("full_duration") or 0
-        clipped = any(c.get("snipped") for c in (t.get("media") or {}).get("transcodings") or [])
-        preview = t.get("policy") == "SNIP" or clipped or 0 < played <= PREVIEW < whole
+        preview = self._preview_only(t)
         length = whole if preview and whole else played or whole
         return TrackIntent(
             source_platform=self.name, platform_id=str(t.get("urn") or t.get("id")),
@@ -201,7 +206,7 @@ class SoundCloudProvider(Extractor):
             album_artist=(album.get("user") or {}).get("username") if album else artist,
             release_type=album["playlist_type"] if album else "single",
             release_date=date, track_number=order if album else None, disc_number=1 if album else None,
-            duration=length / 1000 if length else None,
+            duration=length / 1000 if length else None, preview_only=preview,
             isrc=t.get("isrc") or (t.get("publisher_metadata") or {}).get("isrc") or None,
             artwork_url=re.sub(r"-large(\.\w+)", r"-t500x500\1", art) if art else None, order=order,
             genre=t.get("genre") or None, purchase_url=t.get("purchase_url") or None,
@@ -448,6 +453,10 @@ class SoundCloudProvider(Extractor):
         if kind != "track":
             raise ProviderError("The native SoundCloud downloader accepts one track at a time.")
         track = self._item(canonical)
+        if self._preview_only(track):
+            raise AcquisitionUnavailable(
+                "SoundCloud offers only a preview of this track, not the full recording.",
+                f"Buy it: {track['purchase_url']}" if track.get("purchase_url") else None)
         transcodings = [t for t in (track.get("media") or {}).get("transcodings") or []
                         if isinstance(t, dict) and t.get("url") and not t.get("snipped")]
         if not transcodings:
@@ -490,8 +499,10 @@ class SoundCloudProvider(Extractor):
         try:
             return self.downloader.download(intent.source_url, dest, quality, progress)
         except AcquisitionUnavailable:
-            raise
+            if quality == "lossless":
+                raise
         except ProviderError:
-            # The original upload is gone or blocked, so look for the same recording somewhere else.
-            return self.downloader.fetch(intent, dest, quality, progress,
-                                         avoid=frozenset({intent.platform_id, intent.source_url}))
+            pass
+        # A preview, a removed upload or a blocked stream gets another upload's turn.
+        return self.downloader.fetch(intent, dest, quality, progress,
+                                     avoid=frozenset({intent.platform_id, intent.source_url}))

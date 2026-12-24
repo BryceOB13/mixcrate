@@ -26,6 +26,7 @@ class TrackIntent(BaseModel):
     genre: str | None = None
     download_url: str | None = None
     purchase_url: str | None = None
+    preview_only: bool = False
     tags: list[str] = Field(default_factory=list)
     # Fields filled in from a file name or a link rather than read from the source.
     # The file's own tags replace them once it is downloaded. Left out of anything saved.

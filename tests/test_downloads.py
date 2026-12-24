@@ -152,6 +152,18 @@ def test_spotify_downloads_the_closest_match(tmp_path):
     assert fake.downloads == [("https://www.youtube.com/watch?v=abc", "best")]
 
 
+def test_full_length_candidates_go_before_better_named_previews(tmp_path):
+    want = TrackIntent(source_platform="spotify", platform_id="t1", title="Night Drive",
+                       primary_artist="Artist One", all_artists=["Artist One"], duration=240)
+    preview = yt_intent(title="Night Drive", duration=240, preview_only=True)
+    full = yt_intent(platform_id="abc2", source_url="https://www.youtube.com/watch?v=abc2",
+                     title="Night Drive", duration=241)
+    fake = FakeYtDlp([preview, full])
+    got = spotify(fake).download(want, tmp_path / "track")
+    assert got.name == "track.mp3"
+    assert fake.downloads == [(full.source_url, "best")]
+
+
 def test_spotify_rejects_the_mislabeled_gotta_blast_recording(tmp_path):
     want = TrackIntent(source_platform="spotify", platform_id="7de1qGSxUfnKLNqncRksuk",
                        title="Gotta Blast (feat. Diego Money & Bandman Fari)", primary_artist="Tay-K",
@@ -194,6 +206,32 @@ def test_spotify_falls_through_to_the_next_candidate_when_one_is_blocked(tmp_pat
     got = spotify(fake).download(want, tmp_path / "track")
     assert got.name == "track.mp3"
     assert [url for url, _ in fake.downloads] == [best.source_url, second.source_url]
+
+
+class TopicYtDlp(FlakyYtDlp):
+    """The ordinary result is blocked; the artist's Topic upload is a second, fresh candidate."""
+
+    def __init__(self, initial: list[TrackIntent], topic: list[TrackIntent]):
+        super().__init__(initial, broken={initial[0].source_url})
+        self.topic = topic
+        self.cfg.sources = ["youtube"]
+
+    def search(self, query: str, limit: int | None = None, source: str = "youtube") -> list[TrackIntent]:
+        self.queries.append(query)
+        return self.topic if query.endswith(" topic") else self.hits
+
+
+def test_a_blocked_ordinary_search_gets_one_topic_fallback(tmp_path):
+    want = TrackIntent(source_platform="spotify", platform_id="t1", title="Night Drive",
+                       primary_artist="Artist One", all_artists=["Artist One"], duration=240)
+    initial = yt_intent(title="Night Drive", duration=240)
+    topic = yt_intent(platform_id="abc2", source_url="https://www.youtube.com/watch?v=abc2",
+                      title="Night Drive", duration=241)
+    fake = TopicYtDlp([initial], [topic])
+    got = spotify(fake).download(want, tmp_path / "track")
+    assert got.name == "track.mp3"
+    assert fake.queries == ["Artist One Night Drive", "night drive Artist One topic"]
+    assert [url for url, _ in fake.downloads] == [initial.source_url, topic.source_url]
 
 
 def test_spotify_says_so_when_every_candidate_is_blocked(tmp_path):

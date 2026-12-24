@@ -144,6 +144,19 @@ def test_native_soundcloud_progressive_download_needs_no_ytdlp(tmp_path, songs, 
     assert any("api-v2.soundcloud.com/resolve" in url for url in asked)
 
 
+def test_native_soundcloud_refuses_a_preview_before_opening_its_stream(tmp_path):
+    track = sc_track(transcoding("progressive", "audio/mpeg", "mp3_128k")) | {
+        "duration": 30000, "full_duration": 240000, "policy": "SNIP",
+    }
+    provider, asked = soundcloud([
+        (r"^https://soundcloud\.com/$", HOME),
+        (r"api-v2\.soundcloud\.com/resolve", track),
+    ])
+    with pytest.raises(ProviderError, match="only a preview"):
+        downloader(provider).download(SC_TRACK, tmp_path / "track")
+    assert not any("transcode" in url for url in asked)
+
+
 def test_native_soundcloud_hls_assembles_init_and_segments_then_converts(tmp_path, monkeypatch):
     playlist = b"""#EXTM3U
 #EXT-X-MAP:URI=\"init.mp4\"
