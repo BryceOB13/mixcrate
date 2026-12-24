@@ -1,9 +1,7 @@
 """Local web UI."""
 from __future__ import annotations
 
-import shutil
 import sqlite3
-import tempfile
 import threading
 import uuid
 from pathlib import Path
@@ -24,7 +22,6 @@ from .models import Event, Resolved
 from .pipeline import Result
 from .providers.base import AUDIO_EXTS
 from .setlists import parse_profiles
-from .template import sanitize
 
 LOCAL = {"127.0.0.1", "localhost", "::1", "testserver"}
 
@@ -94,7 +91,6 @@ def create_app(mix: App, config_file: Path | None = None) -> FastAPI:
     jobs: dict[str, Job] = {}
     busy = threading.Lock()  # one pull at a time; each already runs tracks in parallel
     switching = threading.Lock()
-    adding = threading.Lock()  # one upload at a time, so the same file sent twice is caught
     scanning = threading.Lock()  # several links are looked up at once, but one folder scan serves them all
     mix.pipeline.skip_owned = True
 
@@ -204,29 +200,6 @@ def create_app(mix: App, config_file: Path | None = None) -> FastAPI:
             raise MixCrateError("That file is not in the library any more.")
         desktop.reveal(target)
         return {}
-
-    @api.post("/api/upload")
-    def upload(file: UploadFile):
-        name = Path((file.filename or "").replace("\\", "/"))
-        ext = name.suffix.lower()
-        if ext.lstrip(".") not in AUDIO_EXTS:
-            raise MixCrateError("That is not an audio file MixCrate can use.", f"Use {', '.join(sorted(AUDIO_EXTS))}.")
-        job = Job(name.name)
-        with switching:  # counts as work in progress, so the library folder stays put until it is done
-            jobs[job.id], here = job, mix
-        try:
-            incoming = here.cfg.library / ".mixcrate" / "incoming"
-            incoming.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=incoming) as tmp:
-                path = Path(tmp) / (sanitize(name.stem) + ext)
-                with path.open("wb") as out:
-                    shutil.copyfileobj(file.file, out)
-                with adding:
-                    return here.pipeline.add_file(path, here.artist_tags())
-        except OSError as e:
-            raise MixCrateError("That file could not be saved.", e.strerror) from e
-        finally:
-            del jobs[job.id]
 
     @api.get("/api/tracks/{track_id}/file")
     def track_file(track_id: int):

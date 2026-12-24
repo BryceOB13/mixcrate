@@ -39,10 +39,6 @@ def finish(client, job):
     raise AssertionError("job never finished")
 
 
-def upload(client, path, name=None):
-    return client.post("/api/upload", files={"file": (name or path.name, path.read_bytes())})
-
-
 @pytest.fixture
 def song(tmp_path):
     return sorted(p for p in (tmp_path / "crate").iterdir() if p.is_file())[0]
@@ -114,43 +110,49 @@ def test_files_kept_in_icloud_are_not_opened(app, monkeypatch):
     assert app.pipeline.crate.scan()
 
 
-def test_upload_is_organized_and_can_be_downloaded(client, app, song):
-    r = upload(client, song).json()
-    path = Path(r["path"])
-    assert r["status"] == "imported" and path.is_relative_to(app.cfg.library) and path.is_file()
+def test_library_files_can_be_downloaded(client, app, song, tmp_path):
+    src = tmp_path / "added.mp3"
+    src.write_bytes(song.read_bytes())
+    r = app.pipeline.add_file(src)
+    path = Path(r.path)
+    assert r.status == "imported" and path.is_relative_to(app.cfg.library) and path.is_file()
     [track] = client.get("/api/library").json()
     assert track["bpm"]
     got = client.get(f"/api/tracks/{track['id']}/file")
     assert got.content == path.read_bytes() and "attachment" in got.headers["content-disposition"]
     assert client.get("/api/tracks/999/file").status_code == 404
-    assert upload(client, song, "other name.mp3").json()["status"] == "duplicate"
-    assert not list((app.cfg.library / ".mixcrate" / "incoming").iterdir())
+    duplicate = tmp_path / "other name.mp3"
+    duplicate.write_bytes(song.read_bytes())
+    assert app.pipeline.add_file(duplicate).status == "duplicate"
 
 
-def test_uploads_fill_in_a_playlist(client, web, tmp_path):
+def test_library_files_fill_in_a_playlist(client, app, web, tmp_path):
     web.playlist = [1, 2]
+    incoming = tmp_path / "incoming"
+    incoming.mkdir()
     for p in (tmp_path / "crate").iterdir():
         if p.is_file():
-            upload(client, p)
+            copy = incoming / p.name
+            copy.write_bytes(p.read_bytes())
+            app.pipeline.add_file(copy)
     items = client.post("/api/preview", json={"url": PLAYLIST}).json()["items"]
     assert {i["status"] for i in items} == {"duplicate"}
 
 
-def test_upload_name_fills_in_for_missing_tags(client, song, tmp_path):
-    bare = tmp_path / "bare.mp3"
+def test_add_file_name_fills_in_for_missing_tags(client, app, song, tmp_path):
+    bare = tmp_path / "Some One - A Tune.mp3"
     subprocess.run(["ffmpeg", "-v", "error", "-i", song, "-map", "0:a", "-map_metadata", "-1", bare], check=True)
-    upload(client, bare, "../../Some One - A Tune.mp3")
+    app.pipeline.add_file(bare)
     [track] = client.get("/api/library").json()
     assert (track["artist"], track["title"]) == ("Some One", "A Tune")
 
 
-def test_bad_uploads_get_a_message(client, app, tmp_path):
-    (tmp_path / "x").write_bytes(b"not audio")
-    for name in ("notes.txt", "broken.mp3", "noextension"):
-        r = upload(client, tmp_path / "x", name)
-        assert r.status_code == 400 and r.json()["error"]
-    assert client.get("/api/library").json() == []
-    assert client.post("/api/library-folder", json={"path": str(tmp_path / "new")}).status_code == 200
+def test_audio_uploading_is_not_part_of_the_web_ui(client):
+    page = client.get("/").text
+    script = client.get("/ui/app.js").text
+    assert 'id="pick"' not in page and 'id="files"' not in page and 'id="sent"' not in page
+    assert 'id="profiles"' in page and "/api/upload" not in script and "drawUps" not in script
+    assert client.post("/api/upload", files={"file": ("x.mp3", b"ID3")}).status_code == 404
 
 
 def test_preview_describes_each_track(client, web):
@@ -181,7 +183,6 @@ def test_library_folder_is_used_and_remembered(client, config_file, tmp_path):
     text = config_file.read_text()
     assert text.startswith("# my settings\n") and "quality: best" in text
     assert load_config(config_file).library == new.resolve()
-    assert Path(upload(client, next((tmp_path / "crate").glob("*.*"))).json()["path"]).is_relative_to(new.resolve())
 
 
 def test_folder_dialog(client, config_file, tmp_path, monkeypatch):

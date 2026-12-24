@@ -34,9 +34,9 @@ class App:
         self.registry = Registry([
             SpotifyProvider(self.http, cfg.spotify, self.downloader),
             SoundCloudProvider(self.http, cfg.soundcloud, self.downloader),
-            DeezerProvider(self.http),
+            DeezerProvider(self.http, self.downloader),
             YouTubeProvider(self.http, cfg.youtube, self.downloader),
-            InternetArchiveProvider(self.http), DirectProvider(self.http, cfg.crawl)])
+            InternetArchiveProvider(self.http), DirectProvider(self.http, cfg.crawl)], self.downloader)
         self.organizer = LibraryOrganizer(cfg)
         self.analyzer = Analyzer(cfg.analysis, tag_model)
         self.pipeline = Pipeline(cfg, self.store, self.http, self.registry, self.organizer,

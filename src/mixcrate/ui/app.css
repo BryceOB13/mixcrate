@@ -401,9 +401,7 @@ body.dropping #veil p { transform: rotate(-1.5deg); }
 /* ---------- 6. Cards ---------- */
 
 #add { position: relative; padding-bottom: 14px; }
-#sent:not(:empty) { margin-top: 30px; }
 #sources { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-top: 30px; margin-bottom: 30px; }
-#sent:not(:empty) + #sources { margin-top: 14px; }
 #sources:empty { margin: 0; }
 
 .src {
@@ -765,10 +763,6 @@ body.dropping #veil p { transform: rotate(-1.5deg); }
 .rows .why .path { font: 12px/1.5 var(--font-mono); }
 .rows .why .link { padding: 1px 0; font-size: 13px; }
 .rows .more { grid-template-columns: 26px 1fr; }
-
-.uploads .rows { max-height: 300px; }
-.uploads .art { background: var(--ink); color: var(--bg); }
-.uploads .art svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---------- 9. Dock ---------- */
 

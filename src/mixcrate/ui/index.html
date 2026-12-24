@@ -31,25 +31,20 @@
 
 <main>
 
-<!-- Add music: paste links or upload files, see every track, download what is ready. -->
+<!-- Add music: paste links, see every track, download what is ready. -->
 <section id="add" class="view" data-empty="true">
-  <h2>Paste links or upload files</h2>
+  <h2>Paste links to download music</h2>
 
   <form id="drop" class="paste">
     <label class="sr" for="paste">Links or song names</label>
     <textarea id="paste" rows="1" placeholder="Links or song names" autocomplete="off" spellcheck="false" autofocus></textarea>
     <div class="paste-actions">
-      <button type="button" id="pick" class="btn quiet">
-        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 20h14"/></svg>
-        Upload files
-      </button>
       <button class="btn ink">Look up <kbd aria-hidden="true">↵</kbd></button>
     </div>
   </form>
-  <input type="file" id="files" multiple hidden aria-label="Audio files">
-  <p id="hint" class="hint">Spotify, SoundCloud, YouTube, Deezer, Internet Archive, podcast feeds, or any page with audio files. Paste as many as you like, or type a song name. You can also drop audio files anywhere here.</p>
+  <p id="hint" class="hint">Spotify, SoundCloud, YouTube, Deezer, Internet Archive, podcast feeds, or any page with audio files. Paste or drop as many links as you like, or type a song name.</p>
 
-  <!-- Shown until the first link or file arrives. -->
+  <!-- Shown until the first link arrives. -->
   <div id="empty" class="empty-crate" aria-hidden="true">
     <div class="tray"><div class="crate ghost"></div><div class="ruler"></div></div>
     <div class="guide">
@@ -57,13 +52,12 @@
       <p class="legend">
         <span><i class="sw ready"></i>Ready to download</span>
         <span><i class="sw have"></i>Already have</span>
-        <span><i class="sw find"></i>Needs a file</span>
+        <span><i class="sw find"></i>Not found</span>
         <span><i class="sw failed"></i>Failed</span>
       </p>
     </div>
   </div>
 
-  <div id="sent"></div>
   <div id="sources"></div>
 
   <!-- Where music goes, and the one button that fetches it. Stays in reach while the page scrolls. -->
@@ -127,7 +121,7 @@
 <!-- Artists: profiles whose tags are applied to matching tracks. -->
 <section id="artists" class="view" hidden>
   <h2>Artists</h2>
-  <form id="upload" class="fields">
+  <form id="profiles" class="fields">
     <label>Profile file (YAML, JSON or CSV)<input type="file" name="file" accept=".yaml,.yml,.json,.csv" required></label>
     <button class="btn ink">Import</button>
   </form>
@@ -138,7 +132,7 @@
 </main>
 </div>
 
-<!-- Covers the page while files or links are dragged over it. -->
-<div id="veil" aria-hidden="true"><p>Drop audio files or links</p></div>
+<!-- Covers the page while links are dragged over it. -->
+<div id="veil" aria-hidden="true"><p>Drop links</p></div>
 </body>
 </html>

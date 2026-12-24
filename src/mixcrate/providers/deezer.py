@@ -4,13 +4,15 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import ClassVar
 from urllib.parse import unquote, urlsplit
 
-from ..errors import ProviderError, UnsupportedURL
+from ..errors import AcquisitionUnavailable, ProviderError, UnsupportedURL
 from ..http import Http
 from ..models import Resolved, TrackIntent
 from .base import Extractor
+from .ytdlp import Downloader
 
 API = "https://api.deezer.com"
 # An item as any address names it: with or without www, and after a language part such as /en/ or /us/.
@@ -110,10 +112,21 @@ class DeezerProvider(Extractor):
     name: ClassVar[str] = "deezer"
     _VALID_URL = ITEM_LINK
 
-    def __init__(self, http: Http):
+    def __init__(self, http: Http, downloader: Downloader | None = None):
         super().__init__(http)
+        self.downloader = downloader
         # An album summary or a single track reads the same every time, so each is asked for once.
         self._known = lru_cache(maxsize=2048)(self._summary)
+
+    def can_download(self, intent: TrackIntent) -> bool:
+        return self.downloader is not None
+
+    def download(self, intent: TrackIntent, dest: Path, quality="best", progress=None) -> Path:
+        """Deezer's public API lists tracks but supplies no full-length audio file."""
+        if self.downloader is None:
+            raise AcquisitionUnavailable("Deezer provides metadata; no file was found in your crate folders.",
+                                         'Install the download extra: pip install "mixcrate[download]"')
+        return self.downloader.fetch(intent, dest, quality, progress)
 
     @classmethod
     def suitable(cls, url: str) -> bool:

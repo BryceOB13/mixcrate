@@ -1,7 +1,7 @@
 # MixCrate architecture
 
-MixCrate turns links, setlists and uploaded files into an organized, tagged, analyzed
-music library on your computer, then plans sets from it.
+MixCrate turns links and setlists into an organized, tagged, analyzed music library on your
+computer, then plans sets from it.
 
 ## Sources
 
@@ -10,11 +10,10 @@ music library on your computer, then plans sets from it.
 | Spotify | Public embed pages, or Web API: track, album, playlist, artist | Matched to your crate folders, or downloaded with yt-dlp |
 | YouTube | Public pages, or Data API v3: video, playlist, channel | Matched to your crate folders, or downloaded with yt-dlp |
 | SoundCloud | Public web API, or OAuth API: track, playlist, user, likes, reposts | Uploader's file, yt-dlp stream, or matched to your crate folders |
-| Deezer | Public API: track, album, playlist, artist | Matched to your crate folders |
+| Deezer | Public API: track, album, playlist, artist | Matched to your crate folders, or downloaded with yt-dlp |
 | Internet Archive | Metadata API for items, collections and searches | File download |
 | Direct links, RSS and Atom feeds, web M3U and PLS files, pages | HTTP, crawled pages | File download |
-| Setlist (CSV, M3U, PLS, text) | File | Matched to your crate folders |
-| Upload | The file's tags, with its name filling in for missing ones | The file itself |
+| Setlist (CSV, M3U, PLS, text) | File | Linked/local files, crate matches, or yt-dlp for metadata-only rows |
 
 `providers/public.py` reads the JSON already present in public pages: Spotify's `__NEXT_DATA__`,
 SoundCloud's `__sc_hydration`, and YouTube's `ytInitialPlayerResponse` / `ytInitialData`.
@@ -38,9 +37,11 @@ Cycles are cut by a seen set.
 A field that was read from a file name or a page rather than stated by the source is listed
 in `TrackIntent.guessed`, and the downloaded file's own tags replace it before it is filed.
 
-When `download.enabled` is set, yt-dlp fills in the audio those sources cannot serve
-themselves. Spotify has no file at all, so its metadata is used as a query against the sources
-in `download.sources` (YouTube and SoundCloud by default) and a candidate is accepted only if it
+When `download.enabled` is set (always the case for `mixcrate web`), yt-dlp fills in the audio
+those sources cannot serve themselves. Spotify and Deezer have no full-length file in these
+metadata paths, and a metadata-only setlist row has no source URL, so their metadata is used as a
+query against the sources in `download.sources` (YouTube and SoundCloud by default) and a
+candidate is accepted only if it
 clears `match_threshold`; the same scorer that matches crate files decides, so search hits are
 split into artist and title the same way every other source is. Search runs flat, without opening
 the videos it lists: resolving every hit costs one player request per result, which is both slower
@@ -48,9 +49,9 @@ and the first thing YouTube's bot check refuses. One unavailable catalogue does 
 hits. The combined ranking is then walked in order, so a blocked or deleted upload hands over to
 the next candidate instead of losing the track.
 SoundCloud prefers the uploader's own download and falls back to the public stream. One
-`Downloader` is shared by all three providers, so cookies, proxy and bitrate are configured
-once, and every provider answers `can_download` so a dry run reports `would_download` only
-when a file is genuinely reachable.
+`Downloader` is shared by Spotify, SoundCloud, Deezer, YouTube and the metadata-only setlist
+fallback, so cookies, proxy and bitrate are configured once. Every provider answers `can_download`
+so a dry run reports `would_download` only when a file is genuinely reachable.
 
 Crate folders are the places you already keep music, such as a downloads or record
 pool folder. Tracks with no audio yet are listed as `missing`.
@@ -63,7 +64,6 @@ pool folder. Tracks with no audio yet are listed as `missing`.
                                                    |- in a crate folder?              -> owned (browser) or import copy (terminal)
                                                    |- source has a file?              -> download
                                                    '- otherwise                       -> missing
-    upload -> Pipeline.add_file ------------------.
                       acquired file -> hash -> quality -> organize -> tag -> analyze -> index
 
 Each track is fetched through a single source. A recording counts as the same when its ISRC
@@ -175,11 +175,14 @@ with no build step. The page talks to a small JSON API:
 |---|---|
 | `POST /api/preview` | Read a link and say what would happen to each track |
 | `POST /api/jobs`, `GET /api/jobs/{id}`, `POST /api/jobs/{id}/stop` | Download a link's tracks, follow progress, stop |
-| `POST /api/upload` | Organize an uploaded file into the library |
 | `GET /api/setup`, `POST /api/library-folder`, `POST /api/check-folders` | Where music is saved and which folders are checked |
 | `GET /api/library`, `GET /api/tracks/{id}/file` | Browse the library and fetch a file |
 | `POST /api/plan` | Order tracks into a set |
 | `GET /api/artists`, `POST /api/profiles` | Artist profiles |
+
+The browser startup path constructs `App` with `download=True`; the quick start and Docker image
+include the `download` extra so yt-dlp is present. There is no audio-upload route or control.
+Artist-profile import is separate and remains available.
 
 A link's preview and its download share one track order and one set of keys, so the page can
 fill a crate in place while a job runs. The page keeps its list of links in the browser's local

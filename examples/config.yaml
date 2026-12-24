@@ -19,7 +19,8 @@ network:
   # cookies_file: ./cookies.txt
 
 download:
-  enabled: false            # true, or pass --download, to fetch audio with yt-dlp
+  enabled: false            # terminal default; mixcrate web always enables yt-dlp downloading
+                            # set true here, or pass --download, for terminal pulls
   # cookies_from_browser: chrome  # only when a site asks you to sign in
   cookies_file: null         # Netscape cookies.txt; also used for ordinary HTTP fetches
   proxy: null                # http://host:port, for when the site blocks this server's address

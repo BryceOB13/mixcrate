@@ -4,8 +4,10 @@
 
 - New page for `mixcrate web`: paste or drop links, see each one as a crate of tracks, and
   download everything that is ready with one button.
-- Upload audio files from the page. Uploads are organized like downloads and fill in the
-  matching tracks of any playlist on the page.
+- The browser enables yt-dlp downloading at startup, and the quick-start and Docker installs include
+  it. The Add music workflow is link-only; artist-profile import remains separate.
+- Deezer tracks and metadata-only setlist rows can fetch a suitably matched recording, with the
+  same fallback and weak-match protection as Spotify.
 - Choose where music is saved and which folders are checked for songs you already have, from
   the page or in `mixcrate.yaml`. The defaults are `~/Downloads/MixCrate`, `~/Downloads` and
   `~/Desktop`.

@@ -342,7 +342,7 @@ def web(host: str = "127.0.0.1", port: int = 8765,
     cfg = load_config(state["config"])
     config_file = find_config(state["config"]) or SEARCH_PATHS[-1].expanduser()
     try:
-        a = App(cfg)
+        a = App(cfg, download=True)
     except (OSError, sqlite3.Error) as e:
         raise MixCrateError(f"MixCrate cannot save to {cfg.library}.",
                             f"Connect that drive, or change library_path in {config_file}") from e

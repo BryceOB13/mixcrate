@@ -13,8 +13,9 @@ with a reason for every transition.
 - **Paste anything.** Playlists, albums and artist pages from Spotify, SoundCloud, YouTube and
   Deezer, Internet Archive items and collections, podcast feeds, any web page with audio files, a
   CSV, M3U, PLS or text setlist, or just a song name.
-- **Download into folders.** Audio from Internet Archive, podcast feeds, web pages and direct links
-  goes straight into your library. Files you upload fill in the rest of a playlist.
+- **Download into folders.** Audio from YouTube, SoundCloud, Internet Archive, podcast feeds, web
+  pages and direct links goes straight into your library. Spotify and Deezer track lists are matched
+  to downloadable recordings, with weak matches rejected instead of saved as the wrong song.
 - **No duplicates.** MixCrate checks the folders you pick and skips songs you already have.
 - **Organized and tagged.** One folder layout by artist and album, with tags, cover art and
   playlist files.
@@ -31,7 +32,7 @@ Needs Python 3.11+ and ffmpeg (`brew install ffmpeg` on a Mac, `sudo apt install
 git clone https://github.com/BryceOB13/mixcrate.git
 cd mixcrate
 python3 -m venv .venv && source .venv/bin/activate
-pip install ".[web,analysis]"
+pip install ".[web,analysis,download]"
 cp examples/config.yaml mixcrate.yaml
 mixcrate web --open
 ```
@@ -39,8 +40,9 @@ mixcrate web --open
 The page opens in your browser. Paste a link, press **Look up**, then **Download**. On a Mac you
 can start it the next time by double-clicking `MixCrate.command`.
 
-`web` adds the browser page. `analysis` adds librosa for beat and key detection; without it
-MixCrate uses its built-in analyzer.
+`web` adds the browser page. `download` adds yt-dlp for link acquisition; the browser enables it at
+startup. `analysis` adds librosa for beat and key detection; without it MixCrate uses its built-in
+analyzer.
 
 Music is saved to `~/Downloads/MixCrate`, and `~/Downloads` and `~/Desktop` are checked for songs
 you already have. Both are yours to change, in the page or in `mixcrate.yaml`.
@@ -53,11 +55,10 @@ you already have. Both are yours to change, in the page or in `mixcrate.yaml`.
 
 **Add music.** Paste or drop any number of links, or type a song name. Each link becomes a crate
 with one spine per track, taller for longer tracks, and a count of what is ready. Every track is
-**Ready**, **Already have** or **Needs a file**. **Download** saves the ready tracks into the folder
-shown at the bottom of the page, tagged and analyzed.
+**Ready**, **Already have**, **Not found** or **Failed**, with the acquisition reason shown when
+something cannot be fetched. **Download** saves the ready tracks into the folder shown at the bottom
+of the page, tagged and analyzed.
 
-- **Upload files** adds audio from your computer, organized the same way. Uploads also fill in the
-  matching tracks of any playlist on the page.
 - **Folders to check** picks where MixCrate looks for songs you already have. They are marked **On
   your device** and not downloaded again. Files kept only in iCloud are matched by name.
 - **Change folder** picks where music is saved, and remembers it in your config.
@@ -80,9 +81,12 @@ track follows the one before it.
 | Web page or directory listing | Audio files linked from the page and from the pages it links to | Downloaded |
 | `.m3u`, `.m3u8` or `.pls` playlist on the web | Every audio link in it | Downloaded |
 | Direct link to an audio file | The file | Downloaded |
-| Spotify, SoundCloud, YouTube or Deezer link | Tracks, albums, playlists, artist pages, profiles and channels | Matched to your uploads and the folders you check |
-| CSV, M3U, PLS or text setlist | Every row. Rows that are links are read like pasted ones | Matched the same way |
-| A song name | The best search result | Matched the same way |
+| Spotify link | Tracks, albums, playlists and artist pages | Closest suitable YouTube or SoundCloud recording, or a folder match |
+| SoundCloud link | Tracks, sets and profiles | Uploader's file or yt-dlp stream, with cross-source fallback |
+| YouTube link | Videos, playlists and channels | Downloaded with yt-dlp, or matched to a folder |
+| Deezer link | Tracks, albums, playlists and artist pages | Closest suitable YouTube or SoundCloud recording, or a folder match |
+| CSV, M3U, PLS or text setlist | Every row. Rows that are links are read like pasted ones | Downloaded or matched the same way |
+| A song name | The best search result | Downloaded or matched the same way |
 
 Links work with or without `https://`, and so do the short links from each service's Share button.
 Names, numbers and covers come from the page or feed first, and the file's own tags fill in the rest.
@@ -238,17 +242,18 @@ crawl:
 
 ### Download the audio
 
-Spotify and YouTube host no files, so by default MixCrate only matches them against your crate
-folders. Install the download extra and it fetches the audio too, through yt-dlp:
+The browser enables yt-dlp acquisition at startup, so the quick-start installation is enough for
+**Look up** and **Download**. Terminal pulls keep downloading opt-in:
 
 ```bash
 pip install "mixcrate[download]"
 mixcrate pull track "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT" --download
 ```
 
-Spotify metadata is matched against YouTube and SoundCloud search results, and only a candidate
-that clears `match_threshold` is downloaded, so a weak match fails loudly instead of saving the
-wrong song. `download.sources` controls which catalogues are searched and their order. Searching
+Spotify and Deezer provide track metadata rather than full-length audio files. Their tracks and
+metadata-only setlist rows are matched against YouTube and SoundCloud search results, and only a
+candidate that clears `match_threshold` is downloaded, so a weak match fails loudly instead of saving
+the wrong song. `download.sources` controls which catalogues are searched and their order. Searching
 never opens the videos it lists. When one catalogue is unavailable, the other still answers; when
 the best match is blocked or taken down, the next candidate gets a turn before the track is
 reported missing. SoundCloud uses the uploader's own file when there is one and streams the track
@@ -276,7 +281,7 @@ through an HTTP proxy and the same download goes through.
 
 | Status | Meaning |
 |---|---|
-| `imported` | Added from a crate folder or an upload |
+| `imported` | Added from a crate folder or a local file |
 | `downloaded` | Fetched from the source |
 | `skipped` | Already added from this source |
 | `owned` | Already in one of your crate folders, so the web page skips it |

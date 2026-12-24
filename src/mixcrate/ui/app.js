@@ -15,9 +15,8 @@
  *   7. Patching the DOM   redraws that keep focus, scroll and selection
  *   8. Remembering        the list survives a reload and follows other tabs
  *   9. Events             paste, drag and drop, clicks
- *  10. Uploads            files sent from this computer
- *  11. Folders            where music is saved and which folders are checked
- *  12. Library, set plans and artists
+ *  10. Folders            where music is saved and which folders are checked
+ *  11. Library, set plans and artists
  */
 
 /* ---------- 1. Helpers ---------- */
@@ -82,11 +81,11 @@ const WORD = {
   would_import: 'Ready', would_download: 'Ready',
   skipped: 'In library', duplicate: 'In library', owned: 'On your device',
   imported: 'Added', downloaded: 'Downloaded',
-  missing: 'Needs a file', failed: 'Failed', working: 'Downloading', waiting: 'Waiting',
+  missing: 'Not found', failed: 'Failed', working: 'Downloading', waiting: 'Waiting',
 };
 
 /** The counts under a crate strip, in the order they appear. Each one filters the rows. */
-const TALLY = [['ready', 'Ready'], ['have', 'Already have'], ['find', 'Need a file'], ['failed', 'Failed']];
+const TALLY = [['ready', 'Ready'], ['have', 'Already have'], ['find', 'Not found'], ['failed', 'Failed']];
 
 const KIND = { user: 'Profile', search: 'Search result', setlist: 'Setlist' };
 /** A pasted path to a list of tracks: a CSV, M3U, PLS or text file. */
@@ -483,7 +482,7 @@ function row(item, number, peeked) {
     detail = `<button class="link" data-act="reveal" data-path="${esc(item.path)}">Show file</button>`;
   } else if (item.status === 'owned') {
     detail = `<span class="path" title="${esc(item.detail)}">${esc(tidy(item.detail))}</span>`;
-  } else if (bucket(item) === 'failed') {
+  } else if (['failed', 'find'].includes(kind)) {
     detail = esc(item.detail);
   }
   return `<li class="${kind}${peeked ? ' peek' : ''}" data-n="${number - 1}">`
@@ -502,7 +501,6 @@ function card(source) {
   const list = items(source);
   const totals = tally(list);
   const busy = source.state === 'adding';
-  const missing = totals.find || 0;
   const reading = source.state === 'waiting' || source.state === 'reading';
   const rereading = reading && !!data;  // being checked again: keep showing what was found last time
   const listFile = from === 'Setlist';
@@ -576,9 +574,6 @@ function card(source) {
         + (finished.removed.length ? ` No longer in the source: ${esc(finished.removed.join(', '))}.` : '')
         + '</p>'
       : '';
-    const needs = missing && !busy && !rereading
-      ? `<p class="note">${count(missing, 'track')} here ${missing === 1 ? 'has' : 'have'} no file to download. <button class="link" data-act="files">Upload files</button> and they fill in here.</p>`
-      : '';
     const warnings = (data?.warnings || []).map(warning => `<p class="note">${esc(warning)}</p>`).join('');
 
     let rows = '';
@@ -593,7 +588,7 @@ function card(source) {
 
     body = strip(source, list) + readout(source, list)
       + `<div class="tally">${chips}<span class="gap"></span>${toggle}</div>`
-      + outcome + needs + warnings
+      + outcome + warnings
       + `<div class="fold" data-open="${!!source.open}"${source.open && !rereading ? '' : ' inert'}><div class="fold-in">${rows}</div></div>`;
   } else if (source.state === 'ready') {
     body = '<p class="note">No tracks here.</p>';
@@ -603,42 +598,6 @@ function card(source) {
   return `<article class="src${look}" id="s${source.id}" tabindex="-1" aria-label="${esc(title)}" aria-busy="${busy || source.state === 'reading'}" data-state="${source.state}">`
     + `<header class="head"><div class="sleeve">${art}${sticker}</div><div class="title"><h3 title="${esc(title)}">${esc(title)}</h3><p class="meta">${line}</p></div><div class="acts">${actions}</div></header>`
     + body + '</article>';
-}
-
-/** The files sent from this computer, as one card above the links. */
-function drawUps() {
-  const having = status => ups.filter(upload => upload.status === status).length;
-  const left = having('waiting') + having('working');
-  const summary = [
-    left ? `${ups.length - left} of ${ups.length} done` : '',
-    having('imported') && `${having('imported')} added`,
-    having('duplicate') && `${having('duplicate')} already in your library`,
-    having('failed') && `${having('failed')} failed`,
-  ].filter(Boolean).join(', ');
-  const KIND_OF_UPLOAD = { waiting: 'find', working: 'working', imported: 'have', duplicate: 'have', failed: 'failed' };
-
-  const rows = ups.map((upload, index) => {
-    const kind = KIND_OF_UPLOAD[upload.status];
-    const detail = upload.path
-      ? `<span class="why"><button class="link" data-up="reveal" data-path="${esc(upload.path)}">Show file</button></span>`
-      : upload.error ? `<span class="why">${esc(upload.error)}</span>` : '';
-    return `<li class="${kind}"><span class="n">${String(index + 1).padStart(2, '0')}</span>`
-      + `<span class="what"><b>${esc(upload.label || upload.file.name)}</b></span><span class="len n"></span>`
-      + `<span class="st"><i class="sw ${kind}"></i>${UP[upload.status]}</span>${detail}</li>`;
-  }).join('');
-
-  const retry = !left && having('failed') ? '<button class="link" data-up="retry">Try failed again</button>' : '';
-  const html = `<article class="src uploads" tabindex="-1" aria-label="Uploads" aria-busy="${!!left}">`
-    + '<header class="head"><div class="art" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 20h14"/></svg></div>'
-    + `<div class="title"><h3>Uploads</h3><p class="meta summary">${summary}</p></div>`
-    + `<div class="acts">${retry}<button class="link" data-up="clear">${left ? 'Stop' : 'Clear'}</button></div></header>`
-    + `<ol class="rows" tabindex="0" aria-label="Uploaded files">${rows}</ol></article>`;
-
-  const old = $('#sent').firstElementChild;
-  if (!ups.length) rearrange(() => $('#sent').replaceChildren());
-  else if (old) swap(old, html);
-  else rearrange(() => { $('#sent').innerHTML = html; });
-  drawBar();
 }
 
 /* ---------- 7. Patching the DOM ---------- */
@@ -805,12 +764,12 @@ function drawBar() {
   $('#checks').textContent = setup.checks.length
     ? `Skips songs already in ${setup.checks.join(' and ')}`
     : 'Skips songs already in your library';
-  $('#change').setAttribute('aria-disabled', String(busy || choosing || sending));
+  $('#change').setAttribute('aria-disabled', String(busy || choosing));
 
   const fraction = progress();
   $('#bar').dataset.state = ready ? 'ready' : busy ? 'busy' : reading ? 'reading' : 'idle';
   $('#bar').style.setProperty('--progress', fraction ?? 0);
-  $('#add').dataset.empty = String(!sources.length && !ups.length);
+  $('#add').dataset.empty = String(!sources.length);
   drawChecked();
 }
 
@@ -930,9 +889,9 @@ document.addEventListener('paste', event => {
   add(text);
 });
 
-/* Files and links can be dropped anywhere on the Add music screen. */
+/* Links can be dropped anywhere on the Add music screen. */
 const dragged = event =>
-  !$('#add').hidden && [...event.dataTransfer.types].some(type => type === 'Files' || type === 'text/uri-list' || type === 'text/plain');
+  !$('#add').hidden && [...event.dataTransfer.types].some(type => type === 'text/uri-list' || type === 'text/plain');
 
 document.addEventListener('dragover', event => {
   if (dragged(event)) {
@@ -947,7 +906,6 @@ document.addEventListener('drop', event => {
   document.body.classList.remove('dropping');
   if (!dragged(event)) return;
   event.preventDefault();
-  if (event.dataTransfer.files.length) return send(event.dataTransfer.files);
   const text = event.dataTransfer.getData('text/uri-list') || event.dataTransfer.getData('text/plain');
   add(text.split(/\r?\n/).filter(line => !line.startsWith('#')).join('\n'));
 });
@@ -963,7 +921,6 @@ $('#sources').onclick = async event => {
   fail();
   if (off(button)) return;
 
-  if (act === 'files') return $('#files').click();
   if (act === 'stop') {
     source.stopping = true;
     drawOne(source);
@@ -1029,88 +986,7 @@ $('#go').onclick = () => {
   byAge().filter(readyIn).forEach(start);
 };
 
-/* ---------- 10. Uploads ---------- */
-
-/* Files go up one at a time. Each is organized, tagged and analyzed the same way a download is. */
-let ups = [];
-let sending = false;
-let upId = 1;
-const UP = { waiting: 'Waiting', working: 'Adding…', imported: 'Added', duplicate: 'In library', failed: 'Failed' };
-
-function send(files) {
-  fail();
-  for (const file of files) {
-    const ok = setup.formats.includes(file.name.split('.').pop().toLowerCase());
-    ups.push({
-      id: upId++,
-      file,
-      status: ok ? 'waiting' : 'failed',
-      error: ok ? '' : `Not an audio file. Use ${setup.formats.join(', ')}.`,
-    });
-  }
-  drawUps();
-  pumpUps();
-}
-
-async function pumpUps() {
-  if (sending) return;
-  sending = true;
-  let added = 0;
-  let upload;
-  while ((upload = ups.find(candidate => candidate.status === 'waiting'))) {
-    upload.status = 'working';
-    drawUps();
-    try {
-      const body = new FormData();
-      body.append('file', upload.file);
-      const result = await api('/api/upload', { method: 'POST', body });
-      Object.assign(upload, { status: result.status, label: result.label, path: result.path, error: '' });
-      added++;
-    } catch (error) {
-      Object.assign(upload, { status: 'failed', error: said(error) });
-    }
-    drawUps();
-  }
-  sending = false;
-  drawBar();
-  if (ups.length) say($('#sent .summary').textContent);
-  if (added) {
-    // A new file may be the one a playlist was waiting for: look those links up again.
-    sources.forEach(source => {
-      if (source.state === 'ready' && items(source).some(item => bucket(item) === 'find')) {
-        source.state = 'waiting';
-        drawOne(source);
-      }
-    });
-    pump();
-  }
-}
-
-$('#pick').onclick = () => $('#files').click();
-$('#files').onchange = event => {
-  const picked = [...event.target.files];
-  event.target.value = '';
-  if (picked.length) send(picked);
-};
-
-$('#sent').onclick = async event => {
-  const button = event.target.closest('[data-up]');
-  if (!button) return;
-  fail();
-  if (button.dataset.up === 'reveal') return post('/api/reveal', { path: button.dataset.path }).catch(error => fail(said(error)));
-  if (button.dataset.up === 'retry') {
-    ups.forEach(upload => { if (upload.status === 'failed') upload.status = 'waiting'; });
-    drawUps();
-    return pumpUps();
-  }
-  // "Stop" keeps what is done and the file being added; "Clear" empties the list.
-  const left = ups.some(upload => upload.status === 'waiting' || upload.status === 'working');
-  ups = left ? ups.filter(upload => upload.status !== 'waiting') : [];
-  drawUps();
-  if (!ups.length) $('#pick').focus();
-};
-
-/* ---------- 11. Folders ---------- */
+/* ---------- 10. Folders ---------- */
 
 let choosing = false;            // a folder request is on its way to the server
 let typing = 'library-folder';   // which request the typed-path form is for
@@ -1213,7 +1089,7 @@ addEventListener('resize', () => {
   resized = setTimeout(() => sources.forEach(drawOne), 150);
 });
 
-/* ---------- 12. Library, set plans and artists ---------- */
+/* ---------- 11. Library, set plans and artists ---------- */
 
 const table = (heads, rows, name = '') =>
   `<div class="table ${name}"><table><thead><tr>${heads.map(head => `<th>${head}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
@@ -1307,7 +1183,7 @@ async function load() {
     $('#tracks').innerHTML = tracks.length
       ? `<p class="caption count">${count(tracks.length, 'track')}</p>`
         + table(['Track', 'Release', 'BPM', 'Key', 'Energy', 'File', ''], tracks.map(libraryRow), 'library')
-      : `<p class="empty">${query.size ? 'No tracks match.' : 'Your library is empty. Paste a link or upload files under Add music to start it.'}</p>`;
+      : `<p class="empty">${query.size ? 'No tracks match.' : 'Your library is empty. Paste a link under Add music to start it.'}</p>`;
   } catch (error) {
     fail(said(error));
   }
@@ -1404,7 +1280,7 @@ async function people() {
   }
 }
 
-$('#upload').onsubmit = event => {
+$('#profiles').onsubmit = event => {
   event.preventDefault();
   busy(event.target, async () => {
     await api('/api/profiles', { method: 'POST', body: new FormData(event.target) });

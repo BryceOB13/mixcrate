@@ -8,6 +8,7 @@ from ..errors import ConfigError, MixCrateError, UnsupportedURL
 from ..models import Resolved, TrackIntent
 from ..setlists import read_setlist
 from .base import Provider
+from .ytdlp import Downloader
 
 # A link pasted without its scheme, as in 'soundcloud.com/name/sets/x': a host name, a slash, a path.
 LINK = re.compile(r"https?://|spotify:", re.I)
@@ -31,11 +32,36 @@ def _as_written(row: TrackIntent, got: TrackIntent) -> TrackIntent:
     return got.model_copy(update=known | {"guessed": [f for f in got.guessed if f not in known]})
 
 
+class _MetadataDownloads(Provider):
+    name = "setlist"
+
+    def __init__(self, downloader: Downloader | None):
+        self.downloader = downloader
+
+    def can_handle(self, url: str) -> bool:
+        return False
+
+    def resolve(self, url: str) -> Resolved:
+        raise UnsupportedURL("Setlist files are resolved by the registry.")
+
+    def extract_info(self, intent: TrackIntent) -> dict:
+        return intent.model_dump(exclude_none=True) | {"formats": []}
+
+    def can_download(self, intent: TrackIntent) -> bool:
+        return self.downloader is not None
+
+    def download(self, intent: TrackIntent, dest: Path, quality="best", progress=None) -> Path:
+        if self.downloader is None:
+            return super().download(intent, dest, quality, progress)
+        return self.downloader.fetch(intent, dest, quality, progress)
+
+
 class Registry:
     """Routes any input to the first provider that accepts it. Order matters: the generic one is last."""
 
-    def __init__(self, providers: list[Provider]):
+    def __init__(self, providers: list[Provider], downloader: Downloader | None = None):
         self.providers = providers
+        self.metadata_downloads = _MetadataDownloads(downloader)
 
     def for_url(self, url: str) -> Provider:
         for p in self.providers:
@@ -45,7 +71,10 @@ class Registry:
         raise UnsupportedURL(f"No provider can handle {url}", f"Links that work: {kinds}.")
 
     def for_intent(self, intent: TrackIntent) -> Provider | None:
-        return next((p for p in self.providers if p.name == intent.source_platform), None)
+        found = next((p for p in self.providers if p.name == intent.source_platform), None)
+        if found is None and intent.source_platform == "setlist":
+            return self.metadata_downloads
+        return found
 
     def resolve(self, ref: str) -> Resolved:
         ref = ref.strip()

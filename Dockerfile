@@ -3,7 +3,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -r
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
-RUN pip install --no-cache-dir ".[web,analysis]"
+RUN pip install --no-cache-dir ".[web,analysis,download]"
 RUN useradd --create-home mix && mkdir -p /data/library /data/crates && chown -R mix /data
 COPY --chown=mix examples/config.docker.yaml /data/mixcrate.yaml
 USER mix

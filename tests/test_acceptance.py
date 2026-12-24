@@ -232,8 +232,12 @@ def test_web_ui(app, web, tmp_path):
     c = TestClient(create_app(app))
     assert "MixCrate" in c.get("/").text
     assert [i["status"] for i in c.post("/api/preview", json={"url": PLAYLIST}).json()["items"]] == ["owned"] * 2
+    incoming = tmp_path / "web-import"
+    incoming.mkdir()
     for f in (tmp_path / "crate").glob("*.*"):
-        c.post("/api/upload", files={"file": (f.name, f.read_bytes())})
+        copy = incoming / f.name
+        copy.write_bytes(f.read_bytes())
+        app.pipeline.add_file(copy)
     job = c.post("/api/jobs", json={"url": PLAYLIST}).json()["id"]
     for _ in range(300):
         s = c.get(f"/api/jobs/{job}").json()
