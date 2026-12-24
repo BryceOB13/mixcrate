@@ -17,18 +17,18 @@ from mixcrate.providers.ytdlp import Downloader
 SC_TRACK = "https://soundcloud.com/forss/flickermood"
 
 
-class FakeYtDlp:
-    """A stand-in for `Downloader` that records requests instead of making them."""
+class FakeYtDlp(Downloader):
+    """A stand-in for `Downloader`: the real ranking and walking, no network and no files."""
 
-    def __init__(self, hits: list[TrackIntent] | None = None):
+    def __init__(self, hits: list[TrackIntent] | None = None, sources: list[str] | None = None):
+        super().__init__(Download(enabled=True, sources=sources or ["youtube", "soundcloud"]))
         self.hits = hits or []
         self.downloads: list[tuple[str, str]] = []
         self.queries: list[str] = []
-        self.threshold = 80
 
-    def search(self, query: str, limit: int | None = None) -> list[TrackIntent]:
+    def search(self, query: str, limit: int | None = None, source: str = "youtube") -> list[TrackIntent]:
         self.queries.append(query)
-        return self.hits
+        return [h for h in self.hits if h.source_platform == source]
 
     def download(self, url: str, dest: Path, quality: str = "best", progress=None) -> Path:
         self.downloads.append((url, quality))
@@ -140,7 +140,7 @@ def test_spotify_downloads_the_closest_match(tmp_path):
     p = spotify(fake)
     assert p.can_download(want)
     p.download(want, tmp_path / "track")
-    assert fake.queries == ["Artist One Night Drive"]
+    assert set(fake.queries) == {"Artist One Night Drive"}, "every configured source is asked"
     assert fake.downloads == [("https://www.youtube.com/watch?v=abc", "best")]
 
 

@@ -79,10 +79,21 @@ class Download(Strict):
     mp3_bitrate: str = "320"
     search_results: int = Field(default=5, ge=1, le=25)
     timeout: float = 30
+    # Tried in order, so one source going down or refusing a recording is not the end of the pull.
+    sources: list[str] = Field(default_factory=lambda: ["youtube", "soundcloud"])
+
     @field_validator("mp3_bitrate", mode="before")
     @classmethod
     def _digits(cls, v) -> str:
         return re.sub(r"[^0-9]", "", str(v)) or "320"
+
+    @field_validator("sources")
+    @classmethod
+    def _known(cls, v: list[str]) -> list[str]:
+        unknown = [s for s in v if s not in {"youtube", "soundcloud"}]
+        if unknown:
+            raise ValueError(f"unknown download source(s) {', '.join(unknown)}; use youtube or soundcloud")
+        return v or ["youtube", "soundcloud"]
 
 
 class Crawl(Strict):

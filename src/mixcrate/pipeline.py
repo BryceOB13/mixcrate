@@ -62,6 +62,8 @@ class Pipeline:
              tags: dict[str, list[str]] | None = None) -> Report:
         """tags maps a lower-case artist name to extra tags from imported profiles."""
         report = Report(title=resolved.title, collection=resolved.key)
+        # A source that could only show part of itself says so before anything is fetched.
+        report.warnings.extend(resolved.warnings)
         # The same recording can appear twice in one playlist; process it once.
         intents = list({i.key: i for i in resolved.intents}.values())
         if tags:

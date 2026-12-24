@@ -47,6 +47,7 @@ class Resolved(BaseModel):
     title: str
     url: str = ""
     intents: list[TrackIntent] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class Format(BaseModel):

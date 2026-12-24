@@ -7,12 +7,20 @@ analyzed DJ library, then plans mixes from it.
 
 | Source | Metadata | Audio |
 |---|---|---|
-| Spotify | Web API: track, album, playlist, artist, search | Matched to your crate folders, or downloaded with yt-dlp |
-| YouTube | Data API v3: video, playlist, channel | Matched to your crate folders, or downloaded with yt-dlp |
-| SoundCloud | API: track, playlist, user, likes, reposts | Uploader's file, yt-dlp stream, or matched to your crate folders |
+| Spotify | Public embed pages, or Web API: track, album, playlist, artist | Matched to your crate folders, or downloaded with yt-dlp |
+| YouTube | Public pages, or Data API v3: video, playlist, channel | Matched to your crate folders, or downloaded with yt-dlp |
+| SoundCloud | Public web API, or OAuth API: track, playlist, user, likes, reposts | Uploader's file, yt-dlp stream, or matched to your crate folders |
 | Internet Archive | Metadata API | File download |
 | Direct URL / RSS / page links | HTTP, crawled pages | File download |
 | Setlist (CSV, M3U) | File | Matched to your crate folders |
+
+`providers/public.py` reads the JSON already present in public pages: Spotify's `__NEXT_DATA__`,
+SoundCloud's `__sc_hydration`, and YouTube's `ytInitialPlayerResponse` / `ytInitialData`.
+SoundCloud's public pages also publish the client id its web API expects. No registered app is
+needed for these paths. Public Spotify playlists are capped at 50 entries, artist pages at their
+top 10, and large YouTube pages can be partial; `Resolved.warnings` carries those limits into the
+pull report. SoundCloud completes id-only set entries and follows collection pagination without
+dropping the query parameters in each page link.
 
 A page URL is crawled breadth-first, from the seed out to `crawl.depth` link hops
 and at most `crawl.max_pages` fetched pages, staying on the seed host and its
@@ -22,13 +30,14 @@ enclosures, and only audio links become `TrackIntent`s: nothing is downloaded or
 HEADed during the crawl, and cycles are cut by a seen set.
 
 When `download.enabled` is set, yt-dlp fills in the audio those sources cannot serve
-themselves. Spotify has no file at all, so its metadata is used as a query against
-YouTube search and a candidate is accepted only if it clears `match_threshold`; the same
-scorer that matches crate files decides, so search hits are split into artist and title
-the same way every other source is. Search runs flat, without opening the videos it lists:
-resolving every hit costs one player request per result, which is both slower and the
-first thing YouTube's bot check refuses. The ranking is then walked in order, so a blocked
-or deleted upload hands over to the next candidate instead of losing the track.
+themselves. Spotify has no file at all, so its metadata is used as a query against the sources
+in `download.sources` (YouTube and SoundCloud by default) and a candidate is accepted only if it
+clears `match_threshold`; the same scorer that matches crate files decides, so search hits are
+split into artist and title the same way every other source is. Search runs flat, without opening
+the videos it lists: resolving every hit costs one player request per result, which is both slower
+and the first thing YouTube's bot check refuses. One unavailable catalogue does not hide the other's
+hits. The combined ranking is then walked in order, so a blocked or deleted upload hands over to
+the next candidate instead of losing the track.
 SoundCloud prefers the uploader's own download and falls back to the public stream. One
 `Downloader` is shared by all three providers, so cookies, proxy and bitrate are configured
 once, and every provider answers `can_download` so a dry run reports `would_download` only

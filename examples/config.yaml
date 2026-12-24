@@ -23,7 +23,8 @@ download:
   cookies_file: null         # Netscape cookies.txt; also used for ordinary HTTP fetches
   proxy: null                # http://host:port, for when the site blocks this server's address
   mp3_bitrate: 320
-  search_results: 5          # YouTube candidates scored per Spotify track
+  search_results: 5          # candidates per source, scored against the requested track
+  sources: [youtube, soundcloud]  # tried in this order; one source can cover for the other
 analysis:
   enabled: true
   backend: auto          # auto | builtin | librosa

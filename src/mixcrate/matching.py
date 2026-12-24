@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from rapidfuzz import fuzz
 
+from .errors import AcquisitionUnavailable
 from .models import TrackIntent
 
 VERSION_WORDS = {"remix", "live", "acoustic", "instrumental", "acapella", "cover", "karaoke", "slowed", "sped",
@@ -89,3 +90,15 @@ def best(want: TrackIntent, candidates: list, threshold: float, quality=lambda c
         return None
     top = max(s.total for _, s in scored)
     return max((x for x in scored if x[1].total >= top - 3), key=lambda x: (quality(x[0]), x[1].total))
+
+
+def ranked(want: TrackIntent, hits: list[TrackIntent], threshold: float) -> list[TrackIntent]:
+    """Candidates good enough to try, best first. Raises when none of them is."""
+    scored = [(h, score(want, h)) for h in hits]
+    scored = [(h, s) for h, s in scored if s.total >= threshold]
+    if not scored:
+        raise AcquisitionUnavailable(
+            f"Nothing matched {want.label} well enough to download.",
+            f"No candidate scored {threshold:.0f} or better. Find it by hand with "
+            f'mixcrate search "{want.label}".')
+    return [h for h, _ in sorted(scored, key=lambda hs: hs[1].total, reverse=True)]

@@ -10,10 +10,14 @@ from typing import Any
 from ..config import Download
 from ..errors import AcquisitionUnavailable, MissingDependency, ProviderError
 from ..http import Progress
+from ..matching import ranked
 from ..models import TrackIntent
 from .base import AUDIO_EXTS, split_title
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+# yt-dlp's search prefixes: the same free-text query against either catalogue.
+SEARCH = {"youtube": "ytsearch", "soundcloud": "scsearch"}
+WATCH = "https://www.youtube.com/watch?v={}"
 COOKIE_HINT = ("YouTube is asking for a logged-in session. Set `download.cookies_from_browser` to the "
                "browser you are signed into (chrome, firefox, edge, safari) or export a Netscape "
                "cookies.txt and set `download.cookies_file`.")
@@ -95,37 +99,43 @@ class Downloader:
             opts["progress_hooks"] = [_hook(progress)]
         return opts
 
-    def extract(self, url: str) -> dict:
+    def extract(self, url: str, flat: bool = False) -> dict:
+        """Flat extraction lists a playlist or channel without opening any of its videos."""
         yt = self.module
+        opts = self.options() | ({"extract_flat": "in_playlist", "noplaylist": False} if flat else {})
         try:
-            with yt.YoutubeDL(self.options()) as ydl:
+            with yt.YoutubeDL(opts) as ydl:
                 return ydl.extract_info(url, download=False) or {}
         except yt.utils.DownloadError as e:
             raise self._explain(_clean(str(e)), url) from None
 
-    def search(self, query: str, limit: int | None = None) -> list[TrackIntent]:
+    def search(self, query: str, limit: int | None = None, source: str = "youtube") -> list[TrackIntent]:
         """Resolve a free-text query to candidate recordings without opening any of them."""
         limit = limit or self.cfg.search_results
         yt = self.module
+        if not (prefix := SEARCH.get(source)):
+            raise ProviderError(f"{source} is not a search source.", f"Use one of {', '.join(SEARCH)}.")
         # Flat extraction stops at the search page. Resolving every hit would spend one player request
-        # per result, and those are the requests YouTube's bot check rejects.
+        # per result, and those are the requests a bot check rejects.
         opts = self.options() | {"playlistend": limit, "noplaylist": False, "extract_flat": "in_playlist"}
         try:
             with yt.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False) or {}
+                info = ydl.extract_info(f"{prefix}{limit}:{query}", download=False) or {}
         except yt.utils.DownloadError as e:
             raise self._explain(_clean(str(e)), query) from None
         out = []
         for entry in info.get("entries") or []:
             if not (entry or {}).get("id"):
                 continue
+            url = entry.get("webpage_url") or (WATCH.format(entry["id"]) if source == "youtube" else "")
+            if not url:  # without a page to open there is nothing to fetch
+                continue
             uploader = entry.get("uploader") or entry.get("channel") or "Unknown Artist"
             # Search hits are titled "Artist - Track (Official Video)", so the same split the API path
             # uses keeps the comparison against Spotify metadata honest.
             artist, title = split_title(entry.get("title") or "", uploader)
             out.append(TrackIntent(
-                source_platform="youtube", platform_id=entry["id"],
-                source_url=entry.get("webpage_url") or f"https://www.youtube.com/watch?v={entry['id']}",
+                source_platform=source, platform_id=entry["id"], source_url=url,
                 title=title or entry.get("title") or "", primary_artist=artist, all_artists=[artist],
                 duration=entry.get("duration"), artwork_url=entry.get("thumbnail")))
         return out
@@ -147,6 +157,38 @@ class Downloader:
         except yt.utils.DownloadError as e:
             raise self._explain(_clean(str(e)), url) from None
         return self._produced(dest, url)
+
+    def alternatives(self, intent: TrackIntent, avoid: frozenset[str] = frozenset()) -> list[TrackIntent]:
+        """Every recording on every configured source that matches this intent, best first."""
+        query = f"{intent.primary_artist} {intent.title}"
+        hits: list[TrackIntent] = []
+        failure: ProviderError | None = None
+        for source in self.cfg.sources:
+            try:
+                hits += self.search(query, source=source)
+            except ProviderError as e:  # one catalogue being down must not stop the other
+                failure = failure or e
+        usable = [h for h in hits if h.platform_id not in avoid and h.source_url not in avoid]
+        if not usable:
+            if not hits:  # nothing came back at all, which reads the same as nothing matching
+                return ranked(intent, [], self.threshold)
+            raise ProviderError(f"Every candidate for {intent.label} was already tried.",
+                                failure.hint if failure else None)
+        return ranked(intent, usable, self.threshold)
+
+    def fetch(self, intent: TrackIntent, dest: Path, quality: str = "best",
+              progress: Progress | None = None, avoid: frozenset[str] = frozenset()) -> Path:
+        """Walk every match until a file appears, instead of giving up on the first refusal."""
+        tried, last = 0, None
+        for hit in self.alternatives(intent, avoid):
+            try:
+                return self.download(hit.source_url, dest, quality, progress)
+            except AcquisitionUnavailable:
+                raise
+            except ProviderError as e:  # blocked, removed or unplayable upload: the next one gets a turn
+                tried, last = tried + 1, e
+        raise ProviderError(f"None of the {tried} candidates for {intent.label} could be fetched.",
+                            last.hint if last else None)
 
     @staticmethod
     def _clear(dest: Path) -> None:

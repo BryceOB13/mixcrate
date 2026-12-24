@@ -33,13 +33,24 @@ cp examples/config.yaml mixcrate.yaml
 mixcrate config validate
 ```
 
-### Connect your sources
+### No API keys needed
 
-| Source | Set | Get it from |
-|---|---|---|
-| Spotify | `MIXCRATE_SPOTIFY_CLIENT_ID`, `MIXCRATE_SPOTIFY_CLIENT_SECRET` | [Spotify dashboard](https://developer.spotify.com/dashboard) (Premium account) |
-| SoundCloud | `MIXCRATE_SOUNDCLOUD_CLIENT_ID`, `MIXCRATE_SOUNDCLOUD_CLIENT_SECRET` | [SoundCloud apps](https://soundcloud.com/you/apps) |
-| YouTube | `MIXCRATE_YOUTUBE_API_KEY` | Google Cloud Console, YouTube Data API v3 |
+Public links work out of the box. MixCrate reads the metadata each service already sends to
+logged-out visitors, so registering an app is optional:
+
+- **Spotify:** tracks, albums, playlists and artist pages. Public playlist pages expose up to
+  50 tracks and artist pages their top 10; MixCrate warns when a listing is capped rather than
+  silently treating it as complete.
+- **SoundCloud:** tracks, sets, uploads, likes and reposts, including paginated collections.
+- **YouTube:** videos, playlists and channels. A public page may show only the first part of a
+  large playlist or channel; MixCrate warns about that too.
+- **Search:** free-text search falls back to SoundCloud when Spotify refuses an anonymous query.
+
+Registered apps add complete Spotify and YouTube listings and, for Spotify, search and full track
+metadata. Set `MIXCRATE_SPOTIFY_CLIENT_ID` and `MIXCRATE_SPOTIFY_CLIENT_SECRET`,
+`MIXCRATE_SOUNDCLOUD_CLIENT_ID` and `MIXCRATE_SOUNDCLOUD_CLIENT_SECRET`, or
+`MIXCRATE_YOUTUBE_API_KEY` only when you need those extras. SoundCloud's original uploader file
+still requires OAuth; otherwise MixCrate uses its public stream.
 
 For private Spotify playlists, set `MIXCRATE_SPOTIFY_ACCESS_TOKEN` to a user token with `playlist-read-private`.
 
@@ -139,11 +150,13 @@ pip install "mixcrate[download]"
 mixcrate pull track "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT" --download
 ```
 
-Spotify metadata is matched against YouTube search results, and only a candidate that clears
-`match_threshold` is downloaded, so a weak match fails loudly instead of saving the wrong song.
-Searching never opens the videos it lists, and when the best match is blocked or taken down the
-next candidate gets a turn before the track is reported missing.
-SoundCloud uses the uploader's own file when there is one and streams the track otherwise.
+Spotify metadata is matched against YouTube and SoundCloud search results, and only a candidate
+that clears `match_threshold` is downloaded, so a weak match fails loudly instead of saving the
+wrong song. `download.sources` controls which catalogues are searched and their order. Searching
+never opens the videos it lists. When one catalogue is unavailable, the other still answers; when
+the best match is blocked or taken down, the next candidate gets a turn before the track is
+reported missing. SoundCloud uses the uploader's own file when there is one and streams the track
+otherwise.
 Everything comes out as MP3 at `mp3_bitrate`, then goes through the normal tagging and analysis.
 
 ```yaml
@@ -154,6 +167,7 @@ download:
   proxy: null
   mp3_bitrate: 320
   search_results: 5
+  sources: [youtube, soundcloud]  # tried in this order
 ```
 
 YouTube throttles anonymous requests from servers and asks for a sign-in. Point
