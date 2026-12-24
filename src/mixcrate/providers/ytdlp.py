@@ -1,0 +1,174 @@
+"""Audio acquisition through yt-dlp, for sources that only host metadata."""
+from __future__ import annotations
+
+import glob
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+
+from ..config import Download
+from ..errors import AcquisitionUnavailable, MissingDependency, ProviderError
+from ..http import Progress
+from ..models import TrackIntent
+from .base import AUDIO_EXTS, split_title
+
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+COOKIE_HINT = ("YouTube is asking for a logged-in session. Set `download.cookies_from_browser` to the "
+               "browser you are signed into (chrome, firefox, edge, safari) or export a Netscape "
+               "cookies.txt and set `download.cookies_file`.")
+UNAVAILABLE = re.compile(r"video unavailable|private video|has been removed|not available in your country|"
+                         r"members-only|confirm your age|age-restricted", re.I)
+
+
+def _clean(message: str) -> str:
+    return ANSI.sub("", message).removeprefix("ERROR: ").strip()
+
+
+def _bitrate(value: str) -> str:
+    return re.sub(r"[^0-9]", "", str(value)) or "320"
+
+
+def _browser(value: str) -> tuple:
+    """'chrome' / 'firefox:work' / 'chrome:/path/to/profile' -> what yt-dlp wants."""
+    parts = [p for p in str(value).split(":", 1) if p] or ["chrome"]
+    return tuple(parts) if len(parts) > 1 else (parts[0],)
+
+
+def _hook(progress: Progress):
+    def report(d: dict) -> None:
+        total = d.get("total_bytes") or d.get("total_bytes_estimate")
+        if d.get("status") == "downloading":
+            progress(int(d.get("downloaded_bytes") or 0), int(total) if total else None)
+        elif d.get("status") == "finished" and total:
+            progress(int(total), int(total))
+    return report
+
+
+class Downloader:
+    """One configured yt-dlp instance shared by the providers that need it."""
+
+    def __init__(self, cfg: Download, cookies_file: Path | None = None, proxy: str | None = None,
+                 threshold: float = 80):
+        self.cfg = cfg
+        self.cookies_file = cfg.cookies_file or cookies_file
+        self.proxy = cfg.proxy or proxy
+        self.threshold = threshold
+        self._module = None
+
+    @property
+    def module(self):
+        if self._module is None:
+            try:
+                import yt_dlp
+            except ImportError:
+                raise MissingDependency(
+                    "yt-dlp is not installed, so audio cannot be fetched from YouTube or Spotify.",
+                    'Install the download extra: pip install "mixcrate[download]"') from None
+            self._module = yt_dlp
+        return self._module
+
+    def options(self, dest: Path | None = None, progress: Progress | None = None) -> dict[str, Any]:
+        opts: dict[str, Any] = {
+            "quiet": True, "no_warnings": True, "noprogress": True,
+            "noplaylist": True, "socket_timeout": self.cfg.timeout,
+            "retries": 3, "extractor_retries": 2, "ignoreerrors": False,
+        }
+        if self.cookies_file:
+            opts["cookiefile"] = str(Path(self.cookies_file).expanduser())
+        if self.cfg.cookies_from_browser:
+            opts["cookiesfrombrowser"] = _browser(self.cfg.cookies_from_browser)
+        if self.proxy:
+            opts["proxy"] = self.proxy
+        if dest is None:
+            opts |= {"skip_download": True}
+            return opts
+        opts |= {
+            "format": "bestaudio/best",
+            "outtmpl": f"{dest}.%(ext)s",
+            "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3",
+                                "preferredquality": _bitrate(self.cfg.mp3_bitrate)}],
+        }
+        if shutil.which("ffmpeg") is None:
+            raise MissingDependency("ffmpeg is required to write MP3s.", "brew install ffmpeg")
+        if progress:
+            opts["progress_hooks"] = [_hook(progress)]
+        return opts
+
+    def extract(self, url: str) -> dict:
+        yt = self.module
+        try:
+            with yt.YoutubeDL(self.options()) as ydl:
+                return ydl.extract_info(url, download=False) or {}
+        except yt.utils.DownloadError as e:
+            raise self._explain(_clean(str(e)), url) from None
+
+    def search(self, query: str, limit: int | None = None) -> list[TrackIntent]:
+        """Resolve a free-text query to candidate recordings without opening any of them."""
+        limit = limit or self.cfg.search_results
+        yt = self.module
+        # Flat extraction stops at the search page. Resolving every hit would spend one player request
+        # per result, and those are the requests YouTube's bot check rejects.
+        opts = self.options() | {"playlistend": limit, "noplaylist": False, "extract_flat": "in_playlist"}
+        try:
+            with yt.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False) or {}
+        except yt.utils.DownloadError as e:
+            raise self._explain(_clean(str(e)), query) from None
+        out = []
+        for entry in info.get("entries") or []:
+            if not (entry or {}).get("id"):
+                continue
+            uploader = entry.get("uploader") or entry.get("channel") or "Unknown Artist"
+            # Search hits are titled "Artist - Track (Official Video)", so the same split the API path
+            # uses keeps the comparison against Spotify metadata honest.
+            artist, title = split_title(entry.get("title") or "", uploader)
+            out.append(TrackIntent(
+                source_platform="youtube", platform_id=entry["id"],
+                source_url=entry.get("webpage_url") or f"https://www.youtube.com/watch?v={entry['id']}",
+                title=title or entry.get("title") or "", primary_artist=artist, all_artists=[artist],
+                duration=entry.get("duration"), artwork_url=entry.get("thumbnail")))
+        return out
+
+    def download(self, url: str, dest: Path, quality: str = "best",
+                 progress: Progress | None = None) -> Path:
+        if quality == "lossless":
+            raise AcquisitionUnavailable(
+                "YouTube and SoundCloud streams are lossy, so there is no lossless copy to fetch.",
+                "Set quality: best to accept the lossy stream.")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        self._clear(dest)
+        opts = self.options(dest, progress)
+        yt = self.module
+        try:
+            with yt.YoutubeDL(opts) as ydl:
+                if ydl.download([url]):
+                    raise ProviderError(f"yt-dlp could not download {url}.")
+        except yt.utils.DownloadError as e:
+            raise self._explain(_clean(str(e)), url) from None
+        return self._produced(dest, url)
+
+    @staticmethod
+    def _clear(dest: Path) -> None:
+        """Forget a finished file from an earlier attempt, but keep `.part` so a resume still works."""
+        for p in dest.parent.glob(f"{glob.escape(dest.name)}.*"):
+            if p.suffix.lower().lstrip(".") in AUDIO_EXTS and not p.name.endswith(".part"):
+                p.unlink(missing_ok=True)
+
+    @staticmethod
+    def _produced(dest: Path, url: str) -> Path:
+        made = [p for p in dest.parent.glob(f"{glob.escape(dest.name)}.*")
+                if p.suffix.lower().lstrip(".") in AUDIO_EXTS and not p.name.endswith(".part")]
+        if not made:
+            raise ProviderError(f"yt-dlp finished but wrote no audio file for {url}.")
+        return min(made, key=lambda p: p.suffix.lower() != ".mp3")
+
+    @staticmethod
+    def _explain(message: str, source: str) -> ProviderError:
+        if "sign in to confirm" in message.lower() or "not a bot" in message.lower():
+            return ProviderError(f"yt-dlp was blocked while fetching {source}.", COOKIE_HINT)
+        if UNAVAILABLE.search(message):
+            return ProviderError(f"That recording is not playable for this account or region: {message}")
+        if "is not a valid url" in message.lower() or "unsupported url" in message.lower():
+            return ProviderError(f"No yt-dlp extractor handles {source}.")
+        return ProviderError(message)

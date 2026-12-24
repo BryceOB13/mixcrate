@@ -15,6 +15,9 @@ VERSION_WORDS = {"remix", "live", "acoustic", "instrumental", "acapella", "cover
 _DROP = re.compile(r"[\(\[]\s*(original mix|remaster(ed)?( \d{4})?|\d{4} remaster(ed)?|album version|explicit|clean)\s*[\)\]]"
                    r"|\s+-\s+(\d{4} )?remaster(ed)?( \d{4})?$", re.I)
 _FEAT = re.compile(r"\s*[\(\[]?\b(feat\.?|ft\.?|featuring)\s+([^)\]]+)[\)\]]?", re.I)
+# YouTube uploads shout their marketing in the title; it is not part of the recording's name.
+_NOISE = re.compile(r"\b(officiel|official|music video|video|videoclip|audio|lyrics?|visuali[sz]er|hd|hq|uhd|"
+                    r"[48]k|mv|clip|premiere)\b", re.I)
 
 
 @dataclass
@@ -30,7 +33,7 @@ def slug(text: str) -> str:
 
 
 def clean_title(title: str) -> str:
-    return slug(_FEAT.sub("", _DROP.sub("", title)))
+    return slug(_FEAT.sub("", _NOISE.sub(" ", _DROP.sub("", title))))
 
 
 def norm_isrc(v: str | None) -> str:

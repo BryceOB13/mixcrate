@@ -129,6 +129,39 @@ crawl:
   exclude: []      # regexes that skip a link
 ```
 
+### Download the audio
+
+Spotify and YouTube host no files, so by default MixCrate only matches them against your crate
+folders. Install the download extra and it fetches the audio too, through yt-dlp:
+
+```bash
+pip install "mixcrate[download]"
+mixcrate pull track "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT" --download
+```
+
+Spotify metadata is matched against YouTube search results, and only a candidate that clears
+`match_threshold` is downloaded, so a weak match fails loudly instead of saving the wrong song.
+Searching never opens the videos it lists, and when the best match is blocked or taken down the
+next candidate gets a turn before the track is reported missing.
+SoundCloud uses the uploader's own file when there is one and streams the track otherwise.
+Everything comes out as MP3 at `mp3_bitrate`, then goes through the normal tagging and analysis.
+
+```yaml
+download:
+  enabled: true      # or pass --download per command
+  cookies_from_browser: chrome  # only needed when a site asks you to sign in
+  cookies_file: ./cookies.txt   # Netscape format, an alternative to the line above
+  proxy: null
+  mp3_bitrate: 320
+  search_results: 5
+```
+
+YouTube throttles anonymous requests from servers and asks for a sign-in. Point
+`cookies_from_browser` at the browser you are logged into YouTube with, or export a Netscape
+`cookies.txt` and set `cookies_file`; the same file is reused for ordinary HTTP fetches. When the
+block follows the server's address rather than the track, `proxy` is the way around it: send yt-dlp
+through an HTTP proxy and the same download goes through.
+
 ### Track statuses
 
 | Status | Meaning |

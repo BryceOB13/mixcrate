@@ -19,7 +19,6 @@ from .errors import AcquisitionUnavailable, MissingDependency, MixCrateError
 from .http import Http
 from .models import Event, LibraryTrack, Resolved, TrackIntent
 from .organizer import LibraryOrganizer, write_atomic
-from .providers.base import Provider
 from .providers.registry import Registry
 from .store import Store
 from .tagging import read_art, read_tags, write_tags
@@ -158,11 +157,11 @@ class Pipeline:
                                     lyrics=self._sidecar(source.path))
 
         provider = self.registry.for_intent(i)
-        if provider is None or type(provider).download is Provider.download:
+        if provider is None:
             raise AcquisitionUnavailable("Not found in your crate folders.")
+        if not provider.can_download(i):
+            raise AcquisitionUnavailable(provider.no_audio(i))
         if dry:
-            if i.source_platform == "soundcloud" and not i.download_url:
-                raise AcquisitionUnavailable("Not found in your crate folders, and the track has no download.")
             return result("would_download", i.source_url)
         # Stable name, so an interrupted download resumes on the next run.
         stem = self._tmp() / sanitize(i.key.replace("/", "_"), 100)

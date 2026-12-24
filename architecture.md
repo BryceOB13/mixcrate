@@ -7,9 +7,9 @@ analyzed DJ library, then plans mixes from it.
 
 | Source | Metadata | Audio |
 |---|---|---|
-| Spotify | Web API: track, album, playlist, artist, search | Matched to your crate folders |
-| YouTube | Data API v3: video, playlist, channel | Matched to your crate folders |
-| SoundCloud | API: track, playlist, user, likes, reposts | Track download, or matched to your crate folders |
+| Spotify | Web API: track, album, playlist, artist, search | Matched to your crate folders, or downloaded with yt-dlp |
+| YouTube | Data API v3: video, playlist, channel | Matched to your crate folders, or downloaded with yt-dlp |
+| SoundCloud | API: track, playlist, user, likes, reposts | Uploader's file, yt-dlp stream, or matched to your crate folders |
 | Internet Archive | Metadata API | File download |
 | Direct URL / RSS / page links | HTTP, crawled pages | File download |
 | Setlist (CSV, M3U) | File | Matched to your crate folders |
@@ -20,6 +20,19 @@ subdomains unless `crawl.same_host` is false. Links are filtered by the optional
 `crawl.include` / `crawl.exclude` regexes, feeds found along the way are parsed for
 enclosures, and only audio links become `TrackIntent`s: nothing is downloaded or
 HEADed during the crawl, and cycles are cut by a seen set.
+
+When `download.enabled` is set, yt-dlp fills in the audio those sources cannot serve
+themselves. Spotify has no file at all, so its metadata is used as a query against
+YouTube search and a candidate is accepted only if it clears `match_threshold`; the same
+scorer that matches crate files decides, so search hits are split into artist and title
+the same way every other source is. Search runs flat, without opening the videos it lists:
+resolving every hit costs one player request per result, which is both slower and the
+first thing YouTube's bot check refuses. The ranking is then walked in order, so a blocked
+or deleted upload hands over to the next candidate instead of losing the track.
+SoundCloud prefers the uploader's own download and falls back to the public stream. One
+`Downloader` is shared by all three providers, so cookies, proxy and bitrate are configured
+once, and every provider answers `can_download` so a dry run reports `would_download` only
+when a file is genuinely reachable.
 
 Crate folders are the places you already keep music, such as a downloads or record
 pool folder. Tracks with no audio yet are listed as `missing`, with a store link when

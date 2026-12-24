@@ -98,6 +98,7 @@ def test_split_title():
     assert split_title("A - B (Official Video)", "X") == ("A", "B")
     assert split_title("A - B (C Remix)", "X") == ("A", "B (C Remix)")
     assert split_title("B", "X - Topic") == ("X", "B")
+    assert split_title("A | B (Official Video)", "X") == ("A", "B")
 
 
 # --- matching and formats
@@ -108,6 +109,13 @@ def test_matching():
     assert score(want, T("Glow (Night Remix)", duration=201)).total < 80
     assert score(want, T("Glow", duration=300)).total < 80
     assert score(want, T("Glow", "Someone Else", duration=200)).total < 80
+
+
+def test_upload_marketing_is_not_part_of_the_title():
+    want = T("Night Drive", duration=200)
+    assert score(want, T("Night Drive (Official Video)", duration=200)).total > 90
+    assert score(want, T("Night Drive [4K] (Lyrics Video)", duration=201)).total > 90
+    assert score(want, T("Night Drive (Live at Glastonbury)", duration=200)).total < 80
 
 
 def test_numbered_parts_are_different_tracks():

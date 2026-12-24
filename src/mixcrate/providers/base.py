@@ -42,6 +42,14 @@ class Provider(ABC):
     @abstractmethod
     def extract_info(self, intent: TrackIntent) -> dict: ...
 
+    def can_download(self, intent: TrackIntent) -> bool:
+        """Whether a file can be produced for this intent right now."""
+        return False
+
+    def no_audio(self, intent: TrackIntent) -> str:
+        """What to tell the user when `can_download` is false."""
+        return "Not found in your crate folders."
+
     def download(self, intent: TrackIntent, dest: Path, quality: str = "best",
                  progress: Progress | None = None) -> Path:
         """Write audio to `dest` plus the right extension and return the final path."""
@@ -99,7 +107,7 @@ def split_title(raw: str, fallback_artist: str) -> tuple[str, str]:
     noise = r"official|music video|lyrics?( video)?|audio|visuali[sz]er|hd|hq|4k|free (download|dl)|premiere"
     clean = re.sub(rf"\s*[\(\[][^)\]]*\b({noise})\b[^)\]]*[\)\]]", "", raw, flags=re.I).strip()
     clean = re.sub(r"^\s*premiere\s*:\s*", "", clean, flags=re.I) or raw
-    parts = re.split(r"\s+[-–—]\s+", clean, maxsplit=1)
+    parts = re.split(r"\s+[-–—|·]\s+", clean, maxsplit=1)
     if len(parts) == 2 and all(parts):
         return parts[0].strip(), parts[1].strip()
     return re.sub(r"\s+-\s+Topic$", "", fallback_artist).strip() or "Unknown Artist", clean

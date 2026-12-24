@@ -2,14 +2,16 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import ClassVar
 from urllib.parse import parse_qs, urlsplit
 
 from ..config import YouTubeCredentials
-from ..errors import ConfigError, ProviderError, UnsupportedURL
+from ..errors import AcquisitionUnavailable, ConfigError, ProviderError, UnsupportedURL
 from ..http import Http
 from ..models import Resolved, TrackIntent
 from .base import Extractor, split_title
+from .ytdlp import Downloader
 
 API = "https://www.googleapis.com/youtube/v3"
 
@@ -26,9 +28,10 @@ class YouTubeProvider(Extractor):
     name: ClassVar[str] = "youtube"
     _VALID_URL = r"https?://(?:(?:www|m|music)\.)?(?:youtube\.com|youtu\.be)/(?P<id>.+)"
 
-    def __init__(self, http: Http, creds: YouTubeCredentials):
+    def __init__(self, http: Http, creds: YouTubeCredentials, downloader: Downloader | None = None):
         super().__init__(http)
         self.creds = creds
+        self.downloader = downloader
 
     @staticmethod
     def classify(url: str) -> tuple[str, str]:
@@ -49,6 +52,16 @@ class YouTubeProvider(Extractor):
         if parts and parts[0] == "user" and len(parts) > 1:
             return "username", parts[1]
         raise UnsupportedURL(f"Unrecognized YouTube link: {url}", "Use a video, playlist, channel or @handle link.")
+
+    def can_download(self, intent: TrackIntent) -> bool:
+        return self.downloader is not None
+
+    def download(self, intent: TrackIntent, dest: Path, quality="best", progress=None) -> Path:
+        if self.downloader is None:
+            raise AcquisitionUnavailable("YouTube provides metadata; no file was found in your crate folders.",
+                                         'Install the download extra: pip install "mixcrate[download]"')
+        url = intent.source_url or f"https://www.youtube.com/watch?v={intent.platform_id}"
+        return self.downloader.download(url, dest, quality, progress)
 
     def _api(self, path: str, **params) -> dict:
         if not self.creds.api_key:

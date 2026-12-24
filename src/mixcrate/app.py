@@ -16,20 +16,26 @@ from .models import LibraryTrack, Resolved
 from .organizer import LibraryOrganizer, write_atomic
 from .pipeline import Pipeline
 from .planning import Plan, analyze_mix, emulate, plan_set
-from .providers import (DirectProvider, InternetArchiveProvider, Registry, SoundCloudProvider, SpotifyProvider,
-                        YouTubeProvider)
+from .providers import (DirectProvider, Downloader, InternetArchiveProvider, Registry, SoundCloudProvider,
+                        SpotifyProvider, YouTubeProvider)
 from .setlists import ArtistProfile
 from .store import Store
 
 
 class App:
-    def __init__(self, cfg: Config, transport: httpx.BaseTransport | None = None, tag_model: TagModel | None = None):
+    def __init__(self, cfg: Config, transport: httpx.BaseTransport | None = None, tag_model: TagModel | None = None,
+                 download: bool | None = None):
         self.cfg = cfg
         self.store = Store(cfg.db_path)
         self.http = Http(cfg.network, transport)
+        wanted = cfg.download.enabled if download is None else download
+        self.downloader = Downloader(cfg.download, cookies_file=cfg.network.cookies_file, proxy=cfg.network.proxy,
+                                     threshold=cfg.match_threshold) if wanted else None
         self.registry = Registry([
-            SpotifyProvider(self.http, cfg.spotify), SoundCloudProvider(self.http, cfg.soundcloud),
-            YouTubeProvider(self.http, cfg.youtube), InternetArchiveProvider(self.http), DirectProvider(self.http, cfg.crawl)])
+            SpotifyProvider(self.http, cfg.spotify, self.downloader),
+            SoundCloudProvider(self.http, cfg.soundcloud, self.downloader),
+            YouTubeProvider(self.http, cfg.youtube, self.downloader),
+            InternetArchiveProvider(self.http), DirectProvider(self.http, cfg.crawl)])
         self.organizer = LibraryOrganizer(cfg)
         self.analyzer = Analyzer(cfg.analysis, tag_model)
         self.pipeline = Pipeline(cfg, self.store, self.http, self.registry, self.organizer,

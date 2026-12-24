@@ -70,6 +70,21 @@ class AnalysisOptions(Strict):
     max_bpm: float = 180
 
 
+class Download(Strict):
+    """Fetch audio with yt-dlp for sources that only host metadata."""
+    enabled: bool = False
+    cookies_file: Path | None = None
+    cookies_from_browser: str | None = None
+    proxy: str | None = None
+    mp3_bitrate: str = "320"
+    search_results: int = Field(default=5, ge=1, le=25)
+    timeout: float = 30
+    @field_validator("mp3_bitrate", mode="before")
+    @classmethod
+    def _digits(cls, v) -> str:
+        return re.sub(r"[^0-9]", "", str(v)) or "320"
+
+
 class Crawl(Strict):
     depth: int = Field(default=2, ge=0, le=10)
     max_pages: int = Field(default=200, ge=1, le=5000)
@@ -87,6 +102,7 @@ class Config(Strict):
     network: Network = Field(default_factory=Network)
     analysis: AnalysisOptions = Field(default_factory=AnalysisOptions)
     crawl: Crawl = Field(default_factory=Crawl)
+    download: Download = Field(default_factory=Download)
     spotify: OAuthCredentials = Field(default_factory=OAuthCredentials)
     soundcloud: OAuthCredentials = Field(default_factory=OAuthCredentials)
     youtube: YouTubeCredentials = Field(default_factory=YouTubeCredentials)

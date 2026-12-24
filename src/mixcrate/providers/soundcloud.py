@@ -13,6 +13,7 @@ from ..errors import AcquisitionUnavailable, ConfigError, ProviderError
 from ..http import Http
 from ..models import Resolved, TrackIntent
 from .base import AUDIO_EXTS, Extractor, split_title
+from .ytdlp import Downloader
 
 API = "https://api.soundcloud.com"
 SECTIONS = {"likes": "likes/tracks", "reposts": "reposts/tracks", "tracks": "tracks"}
@@ -23,9 +24,10 @@ class SoundCloudProvider(Extractor):
     _VALID_URL = (r"https?://(?:www\.|m\.)?soundcloud\.com/(?P<id>[\w-]+)"
                   r"(?:/(?P<rest>[\w/-]+))?/?(?:[?#].*)?$")
 
-    def __init__(self, http: Http, creds: OAuthCredentials):
+    def __init__(self, http: Http, creds: OAuthCredentials, downloader: Downloader | None = None):
         super().__init__(http)
         self.creds = creds
+        self.downloader = downloader
         self._token, self._expires = creds.access_token, float("inf") if creds.access_token else 0.0
         self._lock = threading.Lock()
 
@@ -123,10 +125,15 @@ class SoundCloudProvider(Extractor):
         page = self._api("/tracks", q=query, limit=limit, linked_partitioning="true")
         return [self._intent(t, n) for n, t in enumerate(page["collection"], 1)]
 
+    def can_download(self, intent: TrackIntent) -> bool:
+        return bool(intent.download_url) or self.downloader is not None
+
+    def no_audio(self, intent: TrackIntent) -> str:
+        return "Not found in your crate folders, and the track has no download."
+
     def download(self, intent: TrackIntent, dest: Path, quality="best", progress=None) -> Path:
         if not intent.download_url:
-            raise AcquisitionUnavailable("This track has no download.",
-                                         f"Buy it: {intent.purchase_url}" if intent.purchase_url else None)
+            return self._stream(intent, dest, quality, progress)
         if not intent.download_url.startswith(API + "/"):  # never send the token elsewhere
             raise ProviderError("SoundCloud returned an unexpected download URL.")
         raw = self.http.download(intent.download_url, dest.with_name(dest.name + ".download"), self._auth(), progress)
@@ -140,3 +147,13 @@ class SoundCloudProvider(Extractor):
             raw.unlink()
             raise AcquisitionUnavailable("The uploader's file is lossy.", "Set quality: best to accept it.")
         return raw.replace(dest.with_name(f"{dest.name}.{info.ext}"))
+
+    def _stream(self, intent: TrackIntent, dest: Path, quality: str, progress=None) -> Path:
+        """No official download, so pull the public stream instead."""
+        if self.downloader is None:
+            raise AcquisitionUnavailable("This track has no download.",
+                                         f"Buy it: {intent.purchase_url}" if intent.purchase_url else None)
+        if not intent.source_url:
+            raise AcquisitionUnavailable("This track has no download and no page to stream from.",
+                                         f"Buy it: {intent.purchase_url}" if intent.purchase_url else None)
+        return self.downloader.download(intent.source_url, dest, quality, progress)

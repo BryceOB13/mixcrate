@@ -85,5 +85,8 @@ class InternetArchiveProvider(Extractor):
                                   bitrate=int(size * 8 / secs / 1000) if size and secs else None))
         return intent.model_dump(exclude_none=True) | {"formats": [f.model_dump() for f in formats]}
 
+    def can_download(self, intent: TrackIntent) -> bool:
+        return True
+
     def download(self, intent: TrackIntent, dest: Path, quality="best", progress=None) -> Path:
         return self._fetch(intent, dest, quality, progress)

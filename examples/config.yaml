@@ -17,6 +17,13 @@ network:
   # proxy: http://127.0.0.1:8080
   # cookies_file: ./cookies.txt
 
+download:
+  enabled: false            # true, or pass --download, to fetch audio with yt-dlp
+  # cookies_from_browser: chrome  # only when a site asks you to sign in
+  cookies_file: null         # Netscape cookies.txt; also used for ordinary HTTP fetches
+  proxy: null                # http://host:port, for when the site blocks this server's address
+  mp3_bitrate: 320
+  search_results: 5          # YouTube candidates scored per Spotify track
 analysis:
   enabled: true
   backend: auto          # auto | builtin | librosa

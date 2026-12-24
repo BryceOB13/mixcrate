@@ -4,13 +4,16 @@ from __future__ import annotations
 import re
 import threading
 import time
+from pathlib import Path
 from typing import ClassVar
 
 from ..config import OAuthCredentials
-from ..errors import ConfigError, ProviderError, UnsupportedURL
+from ..errors import AcquisitionUnavailable, ConfigError, ProviderError, UnsupportedURL
 from ..http import Http
+from ..matching import score
 from ..models import Resolved, TrackIntent
 from .base import Extractor
+from .ytdlp import Downloader
 
 API = "https://api.spotify.com/v1"
 
@@ -20,9 +23,10 @@ class SpotifyProvider(Extractor):
     _VALID_URL = (r"(?:https?://open\.spotify\.com/(?:intl-[\w-]+/)?(?:embed/)?|spotify:)"
                   r"(?P<kind>track|album|playlist|artist)[/:](?P<id>[A-Za-z0-9]{10,})")
 
-    def __init__(self, http: Http, creds: OAuthCredentials):
+    def __init__(self, http: Http, creds: OAuthCredentials, downloader: Downloader | None = None):
         super().__init__(http)
         self.creds = creds
+        self.downloader = downloader
         self._token: str | None = creds.access_token
         self._expires = float("inf") if creds.access_token else 0.0
         self._lock = threading.Lock()
@@ -133,3 +137,34 @@ class SpotifyProvider(Extractor):
     def search(self, query: str, limit: int = 10) -> list[TrackIntent]:
         page = self._api("/search", q=query, type="track", limit=min(limit, 10))
         return [self._intent(t, order=n) for n, t in enumerate(page["tracks"]["items"], 1) if t]
+
+    def can_download(self, intent: TrackIntent) -> bool:
+        return self.downloader is not None
+
+    def download(self, intent: TrackIntent, dest: Path, quality="best", progress=None) -> Path:
+        """Spotify hosts no audio, so find the recording elsewhere and fetch that."""
+        if self.downloader is None:
+            raise AcquisitionUnavailable("Spotify provides metadata; no file was found in your crate folders.",
+                                         'Install the download extra: pip install "mixcrate[download]"')
+        hits = self.downloader.search(f"{intent.primary_artist} {intent.title}")
+        ranked = self._ranked(intent, hits)
+        last: ProviderError | None = None
+        for hit in ranked:
+            try:
+                return self.downloader.download(hit.source_url, dest, quality, progress)
+            except AcquisitionUnavailable:
+                raise
+            except ProviderError as e:  # blocked or broken upload: the next candidate gets a turn
+                last = e
+        raise ProviderError(f"None of the {len(ranked)} candidates for {intent.label} could be fetched.",
+                            last.hint if last else None)
+
+    def _ranked(self, intent: TrackIntent, hits: list[TrackIntent]) -> list[TrackIntent]:
+        scored = [(h, score(intent, h)) for h in hits]
+        scored = [(h, s) for h, s in scored if s.total >= self.downloader.threshold]
+        if not scored:
+            raise AcquisitionUnavailable(
+                f"Nothing matched {intent.label} well enough to download.",
+                f"No candidate scored {self.downloader.threshold:.0f} or better. Find it by hand with "
+                f'mixcrate search "{intent.label}".')
+        return [h for h, _ in sorted(scored, key=lambda hs: hs[1].total, reverse=True)]
