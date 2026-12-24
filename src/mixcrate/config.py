@@ -74,7 +74,7 @@ class AnalysisOptions(Strict):
 
 
 class Download(Strict):
-    """Fetch audio natively where possible, with yt-dlp as an optional fallback."""
+    """Fetch audio natively where possible, with bundled yt-dlp as a fallback."""
     enabled: bool = False
     cookies_file: Path | None = None
     cookies_from_browser: str | None = None

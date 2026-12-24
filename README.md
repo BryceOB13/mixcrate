@@ -41,7 +41,7 @@ The page opens in your browser. Paste a link, press **Look up**, then **Download
 can start it the next time by double-clicking `MixCrate.command`.
 
 `web` adds the browser page. SoundCloud and directly exposed YouTube streams download natively;
-the optional `download` extra adds yt-dlp as a fallback for stream forms the native reader cannot
+yt-dlp is included in every installation as a fallback for stream forms the native reader cannot
 handle. `analysis` adds librosa for beat and key detection; without it MixCrate uses its built-in analyzer.
 
 Music is saved to `~/Downloads/MixCrate`, and `~/Downloads` and `~/Desktop` are checked for songs
@@ -83,7 +83,7 @@ track follows the one before it.
 | Direct link to an audio file | The file | Downloaded |
 | Spotify link | Tracks, albums, playlists and artist pages | Closest suitable YouTube or SoundCloud recording, or a folder match |
 | SoundCloud link | Tracks, sets and profiles | Uploader's file or native public stream, with cross-source fallback |
-| YouTube link | Videos, playlists and channels | Native direct stream, optional yt-dlp fallback, or a folder match |
+| YouTube link | Videos, playlists and channels | Native direct stream, bundled yt-dlp fallback, or a folder match |
 | Deezer link | Tracks, albums, playlists and artist pages | Closest suitable YouTube or SoundCloud recording, or a folder match |
 | CSV, M3U, PLS or text setlist | Every row. Rows that are links are read like pasted ones | Downloaded or matched the same way |
 | A song name | The best search result | Downloaded or matched the same way |
@@ -250,7 +250,9 @@ mixcrate pull track "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT" --do
 ```
 
 For YouTube responses that expose no direct audio URL, and other stream forms the native reader
-does not support, install the optional fallback with `pip install "mixcrate[download]"`.
+does not support, the included yt-dlp fallback takes over. Its command is available in the same
+virtual environment: run `source .venv/bin/activate`, then `yt-dlp --version`. For a system-wide
+macOS command independent of MixCrate, run `brew install yt-dlp ffmpeg`.
 
 Spotify and Deezer provide track metadata rather than full-length audio files. Their tracks and
 metadata-only setlist rows are matched against YouTube and SoundCloud search results, and only a

@@ -21,7 +21,7 @@ network:
 download:
   enabled: false            # terminal default; mixcrate web always enables native downloading
                             # set true here, or pass --download, for terminal pulls
-  # cookies_from_browser: chrome  # optional yt-dlp fallback only, when a site asks you to sign in
+  # cookies_from_browser: chrome  # bundled yt-dlp fallback only, when a site asks you to sign in
   cookies_file: null         # Netscape cookies.txt; also used for ordinary HTTP fetches
   proxy: null                # shared by native downloads and yt-dlp; overrides network.proxy
   mp3_bitrate: 320

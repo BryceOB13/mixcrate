@@ -1,4 +1,4 @@
-"""Native audio acquisition, with yt-dlp as an optional fallback."""
+"""Native audio acquisition, with the bundled yt-dlp as a fallback."""
 from __future__ import annotations
 
 import glob
@@ -50,7 +50,7 @@ def _hook(progress: Progress):
 
 
 class Downloader:
-    """Native provider acquisition and one optional yt-dlp fallback, shared by every source."""
+    """Native provider acquisition and the bundled yt-dlp fallback, shared by every source."""
 
     def __init__(self, cfg: Download, cookies_file: Path | None = None, proxy: str | None = None,
                  threshold: float = 80):
@@ -78,8 +78,8 @@ class Downloader:
     def module(self):
         if (yt := self._optional_module()) is None:
             raise MissingDependency(
-                "The optional yt-dlp fallback is not installed.",
-                'Install the download extra: pip install "mixcrate[download]"')
+                "The yt-dlp fallback is not installed.",
+                "Reinstall MixCrate, or install it directly: pip install yt-dlp")
         return yt
 
     def options(self, dest: Path | None = None, progress: Progress | None = None) -> dict[str, Any]:

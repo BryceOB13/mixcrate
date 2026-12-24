@@ -1,9 +1,10 @@
 # Changelog
 
 ## Unreleased
-- Built-in YouTube and SoundCloud search and audio acquisition no longer requires yt-dlp.
+- Built-in YouTube and SoundCloud search and audio acquisition can work without yt-dlp.
   SoundCloud progressive and HLS streams work natively; YouTube accepts directly supplied audio
-  URLs, and yt-dlp remains an optional fallback for other stream forms.
+  URLs. yt-dlp is included in every installation as a fallback for other stream forms, and its
+  terminal command is installed alongside MixCrate.
 
 - New page for `mixcrate web`: paste or drop links, see each one as a crate of tracks, and
   download everything that is ready with one button.

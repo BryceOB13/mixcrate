@@ -118,7 +118,7 @@ class YouTubeProvider(Extractor):
         if not direct:
             raise ProviderError(
                 "YouTube supplied no directly downloadable audio URL for this video.",
-                'The optional yt-dlp fallback handles more stream forms: pip install "mixcrate[download]"')
+                "The bundled yt-dlp fallback handles more stream forms.")
 
         def rank(fmt: dict) -> tuple[int, int]:
             bitrate = int(fmt.get("averageBitrate") or fmt.get("bitrate") or 0)
@@ -134,8 +134,9 @@ class YouTubeProvider(Extractor):
 
     def download(self, intent: TrackIntent, dest: Path, quality="best", progress=None) -> Path:
         if self.downloader is None:
-            raise AcquisitionUnavailable("YouTube provides metadata; no file was found in your crate folders.",
-                                         'Install the download extra: pip install "mixcrate[download]"')
+            raise AcquisitionUnavailable(
+                "YouTube provides metadata; no file was found in your crate folders.",
+                "Enable downloading with --download or download.enabled: true; mixcrate web enables it automatically.")
         url = intent.source_url or WATCH.format(intent.platform_id)
         try:
             return self.downloader.download(url, dest, quality, progress)

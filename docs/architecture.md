@@ -7,10 +7,10 @@ computer, then plans sets from it.
 
 | Source | Metadata | Audio |
 |---|---|---|
-| Spotify | Public embed pages, or Web API: track, album, playlist, artist | Crate match, or a native YouTube/SoundCloud match with optional yt-dlp fallback |
-| YouTube | Public pages, or Data API v3: video, playlist, channel | Crate match, direct native audio URL, or optional yt-dlp fallback |
-| SoundCloud | Public web API, or OAuth API: track, playlist, user, likes, reposts | Uploader's file, native progressive/HLS stream, crate match, or optional yt-dlp fallback |
-| Deezer | Public API: track, album, playlist, artist | Crate match, or a native YouTube/SoundCloud match with optional yt-dlp fallback |
+| Spotify | Public embed pages, or Web API: track, album, playlist, artist | Crate match, or a native YouTube/SoundCloud match with bundled yt-dlp fallback |
+| YouTube | Public pages, or Data API v3: video, playlist, channel | Crate match, direct native audio URL, or bundled yt-dlp fallback |
+| SoundCloud | Public web API, or OAuth API: track, playlist, user, likes, reposts | Uploader's file, native progressive/HLS stream, crate match, or bundled yt-dlp fallback |
+| Deezer | Public API: track, album, playlist, artist | Crate match, or a native YouTube/SoundCloud match with bundled yt-dlp fallback |
 | Internet Archive | Metadata API for items, collections and searches | File download |
 | Direct links, RSS and Atom feeds, web M3U and PLS files, pages | HTTP, crawled pages | File download |
 | Setlist (CSV, M3U, PLS, text) | File | Linked/local files, crate matches, or native/fallback search for metadata-only rows |
@@ -38,7 +38,7 @@ A field that was read from a file name or a page rather than stated by the sourc
 in `TrackIntent.guessed`, and the downloaded file's own tags replace it before it is filed.
 
 When `download.enabled` is set (always the case for `mixcrate web`), native provider acquisition
-fills in the audio those sources cannot serve themselves, with yt-dlp as an optional fallback.
+fills in the audio those sources cannot serve themselves, with bundled yt-dlp as a fallback.
 Spotify and Deezer have no full-length file in these
 metadata paths, and a metadata-only setlist row has no source URL, so their metadata is used as a
 query against the sources in `download.sources` (YouTube and SoundCloud by default) and a

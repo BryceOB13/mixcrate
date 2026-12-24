@@ -124,8 +124,9 @@ class DeezerProvider(Extractor):
     def download(self, intent: TrackIntent, dest: Path, quality="best", progress=None) -> Path:
         """Deezer's public API lists tracks but supplies no full-length audio file."""
         if self.downloader is None:
-            raise AcquisitionUnavailable("Deezer provides metadata; no file was found in your crate folders.",
-                                         'Install the download extra: pip install "mixcrate[download]"')
+            raise AcquisitionUnavailable(
+                "Deezer provides metadata; no file was found in your crate folders.",
+                "Enable downloading with --download or download.enabled: true; mixcrate web enables it automatically.")
         return self.downloader.fetch(intent, dest, quality, progress)
 
     @classmethod

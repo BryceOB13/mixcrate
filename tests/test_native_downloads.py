@@ -200,7 +200,7 @@ def test_native_youtube_rejects_signature_protection_instead_of_bypassing_it(tmp
     monkeypatch.setitem(sys.modules, "yt_dlp", None)
     with pytest.raises(ProviderError, match="no directly downloadable audio URL") as error:
         downloader(provider).download(YT_TRACK, tmp_path / "track")
-    assert "mixcrate[download]" in str(error.value)
+    assert "yt-dlp fallback" in str(error.value)
 
 
 def test_native_candidates_fall_through_without_ytdlp(tmp_path, songs, monkeypatch):
