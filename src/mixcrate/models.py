@@ -27,6 +27,9 @@ class TrackIntent(BaseModel):
     download_url: str | None = None
     purchase_url: str | None = None
     tags: list[str] = Field(default_factory=list)
+    # Fields filled in from a file name or a link rather than read from the source.
+    # The file's own tags replace them once it is downloaded. Left out of anything saved.
+    guessed: list[str] = Field(default_factory=list, exclude=True)
 
     @property
     def key(self) -> str:
@@ -48,6 +51,8 @@ class Resolved(BaseModel):
     url: str = ""
     intents: list[TrackIntent] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    # The source could only be read in part, so a track missing from `intents` may still be in it.
+    partial: bool = False
 
 
 class Format(BaseModel):

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Literal
 
@@ -18,6 +20,7 @@ ENV_KEYS = {
     "MIXCRATE_SPOTIFY_ACCESS_TOKEN": ("spotify", "access_token"),
     "MIXCRATE_SOUNDCLOUD_CLIENT_ID": ("soundcloud", "client_id"),
     "MIXCRATE_SOUNDCLOUD_CLIENT_SECRET": ("soundcloud", "client_secret"),
+    "MIXCRATE_SOUNDCLOUD_ACCESS_TOKEN": ("soundcloud", "access_token"),
     "MIXCRATE_YOUTUBE_API_KEY": ("youtube", "api_key"),
     "MIXCRATE_LIBRARY": ("library_path",),
     "MIXCRATE_PROXY": ("network", "proxy"),
@@ -148,6 +151,40 @@ def find_config(path: Path | None = None) -> Path | None:
             raise ConfigError(f"Config file not found: {path}", "Copy examples/config.yaml to start one.")
         return path.expanduser()
     return next((p.expanduser() for p in SEARCH_PATHS if p.expanduser().is_file()), None)
+
+
+def _end(node: yaml.Node) -> int:
+    """Where a value really ends; a block list's own mark runs on to the next key."""
+    last = node.value[-1] if isinstance(node, yaml.CollectionNode) and not node.flow_style and node.value else None
+    if last is None:
+        return node.end_mark.index
+    return _end(last[1] if isinstance(last, tuple) else last)
+
+
+def save_setting(path: Path, key: str, value: str | list[str]) -> None:
+    """Change one top-level setting in the config file, keeping the rest of it and its comments."""
+    text = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
+    new = f"{key}: {json.dumps(value, ensure_ascii=False)}"  # JSON is valid YAML
+    try:
+        root = yaml.compose(text)
+        pairs = root.value if isinstance(root, yaml.MappingNode) else []
+        if found := next(((k, v) for k, v in pairs if k.value == key), None):
+            start = found[0].start_mark.index
+            end = start + len(text[start:_end(found[1])].rstrip())
+            text = text[:start] + new + text[end:]
+        else:
+            text = text + ("\n" if text and not text.endswith("\n") else "") + new + "\n"
+        saved = _expand(yaml.safe_load(text)).get(key) == value
+    except (yaml.YAMLError, AttributeError):
+        saved = False
+    if not saved:
+        raise ConfigError(f"{path} could not be updated.", f"Add this line to it yourself: {new}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    if path.exists():
+        shutil.copymode(path, tmp)
+    tmp.replace(path)
 
 
 def load_config(path: Path | None = None) -> Config:

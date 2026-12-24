@@ -5,6 +5,7 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 
 from rapidfuzz import fuzz
 
@@ -27,30 +28,39 @@ class Score:
     reason: str
 
 
+@lru_cache(100_000)
 def slug(text: str) -> str:
     text = unicodedata.normalize("NFKD", text.casefold())
     text = "".join(c for c in text if not unicodedata.combining(c)).replace("&", " and ")
     return re.sub(r"[^\w]+", " ", text).strip()
 
 
+@lru_cache(100_000)
 def clean_title(title: str) -> str:
     return slug(_FEAT.sub("", _NOISE.sub(" ", _DROP.sub("", title))))
 
 
 def norm_isrc(v: str | None) -> str:
-    return re.sub(r"[^A-Z0-9]", "", (v or "").upper())
+    """The bare code, or "" for a placeholder such as '-' or 'N/A', which names no recording."""
+    code = re.sub(r"[^A-Z0-9]", "", (v or "").upper())
+    return code if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", code) else ""
 
 
-def artists_of(t: TrackIntent) -> list[str]:
-    names = [t.primary_artist, *t.all_artists]
-    if m := _FEAT.search(t.title):
+def artists_of(t: TrackIntent) -> tuple[str, ...]:
+    return _artists((t.primary_artist, *t.all_artists), t.title)
+
+
+@lru_cache(100_000)
+def _artists(credits: tuple[str, ...], title: str) -> tuple[str, ...]:
+    names = [*credits]
+    if m := _FEAT.search(title):
         names.append(m[2])
     parts = [p for n in names for p in re.split(r",|;|&|\bx\b|\band\b|\bfeat\.?|\bft\.?|\bvs\.?", n, flags=re.I)]
-    return [s for s in dict.fromkeys(map(slug, [*names, *parts])) if s]
+    return tuple(s for s in dict.fromkeys(map(slug, [*names, *parts])) if s)
 
 
 def score(want: TrackIntent, got: TrackIntent) -> Score:
-    if want.isrc and norm_isrc(want.isrc) == norm_isrc(got.isrc):
+    if (code := norm_isrc(want.isrc)) and code == norm_isrc(got.isrc):
         return Score(100, "ISRC match")
     a, b = clean_title(want.title), clean_title(got.title)
     title = fuzz.token_sort_ratio(a, b)
@@ -84,6 +94,10 @@ def score(want: TrackIntent, got: TrackIntent) -> Score:
 
 def best(want: TrackIntent, candidates: list, threshold: float, quality=lambda c: 0):
     """candidates expose .intent. Returns (candidate, Score) or None."""
+    if threshold > 60:  # score() caps an unlike title at 60, so skip the rest of the work for those
+        title, isrc = clean_title(want.title), norm_isrc(want.isrc)
+        candidates = [c for c in candidates if fuzz.token_sort_ratio(title, clean_title(c.intent.title)) >= 60
+                      or (isrc and isrc == norm_isrc(c.intent.isrc))]
     scored = [(c, score(want, c.intent)) for c in candidates]
     scored = [x for x in scored if x[1].total >= threshold]
     if not scored:

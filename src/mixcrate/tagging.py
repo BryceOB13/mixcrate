@@ -20,7 +20,7 @@ _ID3 = {"title": TIT2, "artist": TPE1, "album": TALB, "albumartist": TPE2, "date
 def _open(path: Path):
     try:
         return mutagen.File(path)
-    except mutagen.MutagenError:
+    except Exception:  # mutagen's own errors, and the stray ones a badly damaged file brings out of it
         return None
 
 
@@ -76,13 +76,27 @@ def read_art(path: Path) -> bytes | None:
 
 
 def write_tags(path: Path, intent: TrackIntent, analysis: Analysis | None = None, art: bytes | None = None,
-               lyrics: str | None = None) -> None:
-    """Set known fields. Tags we have no value for are left as they were."""
-    f = mutagen.File(path)
+               lyrics: str | None = None) -> bool:
+    """Set known fields. Tags we have no value for are left as they were.
+
+    False means the tags were not written: the file could not be opened for tagging, or it is a kind
+    of file that cannot take tags. The caller still has the audio.
+    """
+    f = _open(path)
     if f is None:
-        return
-    if f.tags is None:
-        f.add_tags()
+        return False
+    try:
+        if f.tags is None:
+            f.add_tags()
+        _set(f, intent, analysis, art, lyrics)
+        f.save()
+    except (mutagen.MutagenError, NotImplementedError):
+        return False
+    return True
+
+
+def _set(f, intent: TrackIntent, analysis: Analysis | None, art: bytes | None, lyrics: str | None) -> None:
+    """Put the values into the opened file's tags. Saving is left to the caller."""
     v = {"title": intent.title, "artist": ", ".join(intent.all_artists or [intent.primary_artist]),
          "album": intent.album, "albumartist": intent.album_artist or intent.primary_artist,
          "date": intent.release_date, "genre": intent.genre, "isrc": intent.isrc, "lyrics": lyrics}
@@ -132,4 +146,3 @@ def write_tags(path: Path, intent: TrackIntent, analysis: Analysis | None = None
                 f.add_picture(pic)
             else:
                 t["metadata_block_picture"] = [base64.b64encode(pic.write()).decode()]
-    f.save()

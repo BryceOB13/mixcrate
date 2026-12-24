@@ -5,7 +5,7 @@ COPY pyproject.toml README.md ./
 COPY src ./src
 RUN pip install --no-cache-dir ".[web,analysis]"
 RUN useradd --create-home mix && mkdir -p /data/library /data/crates && chown -R mix /data
-COPY examples/config.docker.yaml /data/mixcrate.yaml
+COPY --chown=mix examples/config.docker.yaml /data/mixcrate.yaml
 USER mix
 WORKDIR /data
 EXPOSE 8765

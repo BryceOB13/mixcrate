@@ -1,6 +1,7 @@
-library_path: ./library
+library_path: ~/Downloads/MixCrate
 crate_folders:
-  - ~/Music
+  - ~/Downloads
+  - ~/Desktop
 quality: best            # best | mp3-320 | lossless
 match_threshold: 80      # 50-100; higher is stricter
 

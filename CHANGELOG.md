@@ -1,0 +1,34 @@
+# Changelog
+
+## Unreleased
+
+- New page for `mixcrate web`: paste or drop links, see each one as a crate of tracks, and
+  download everything that is ready with one button.
+- Upload audio files from the page. Uploads are organized like downloads and fill in the
+  matching tracks of any playlist on the page.
+- Choose where music is saved and which folders are checked for songs you already have, from
+  the page or in `mixcrate.yaml`. The defaults are `~/Downloads/MixCrate`, `~/Downloads` and
+  `~/Desktop`.
+- Library, Plan a set and Artists tabs in the page.
+- Deezer tracks, albums, playlists and artist pages.
+- Whole YouTube playlists, and a channel's videos, live and releases tabs. Spotify playlists up to
+  100 tracks, and the releases on an artist page. Every tab of a SoundCloud profile. Short and share
+  links, and links without `https://`.
+- Internet Archive collections and searches, with one track per recording.
+- Podcast episodes keep their whole title and get their show, season, number, length and artwork.
+- Pages that hold an album are filed as one, with track numbers and the page's cover. Web `.m3u` and
+  `.pls` files are read as playlists.
+- PLS and text setlists, and the CSV columns that playlist exporters write.
+- A list that could only be read in part says so, and syncing it removes nothing.
+- Names guessed from a file name or page are replaced by the file's own tags.
+- `MixCrate.command` starts the page with a double-click on a Mac.
+
+## 0.1.0
+
+- Track lists from Spotify, SoundCloud and YouTube links, CSV and M3U setlists, with no API keys
+  needed for public links.
+- Audio from Internet Archive items, podcast feeds, crawled web pages and direct links.
+- One folder layout with tags, cover art and playlist files.
+- BPM, beat grid, key, loudness, energy, structure and cue point analysis.
+- Set planning by tempo, key and energy curve, with M3U8 and Rekordbox XML export.
+- Command line and a local web page.

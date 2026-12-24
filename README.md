@@ -1,71 +1,189 @@
 # MixCrate
 
-MixCrate gets a DJ from a playlist to a set. Give it a playlist, album, setlist or list of
-artists and it builds an organized, tagged library with BPM, key, energy and cue points,
-then orders the tracks into a mix and explains every transition.
+**Paste links. Get an organized music library on your computer.**
 
-- **Build** a library from Spotify, SoundCloud, YouTube, Internet Archive, podcast feeds, web pages and setlists
-- **Organize** everything into one folder layout with tags, cover art and lyrics
-- **Analyze** BPM, beat grid, key, loudness, energy, structure and cue points
-- **Plan** sets by tempo, harmony and energy, or follow the shape of a recorded mix
-- **Export** to M3U8 or Rekordbox XML
+MixCrate is a free, open source music library manager and DJ set planner that runs on your own
+computer. Paste playlist, album, artist, podcast or web page links into a local page. MixCrate reads
+every track, saves the audio into tagged artist and album folders, and leaves out the songs already
+on your computer. Then it finds each track's BPM, key and energy, and orders a playlist into a set
+with a reason for every transition.
 
-## Install
+![Pasting an album link into MixCrate, downloading its tracks into tagged folders, then ordering them into a DJ set](docs/images/demo.gif)
 
-Needs Python 3.11+ and ffmpeg.
+- **Paste anything.** Playlists, albums and artist pages from Spotify, SoundCloud, YouTube and
+  Deezer, Internet Archive items and collections, podcast feeds, any web page with audio files, a
+  CSV, M3U, PLS or text setlist, or just a song name.
+- **Download into folders.** Audio from Internet Archive, podcast feeds, web pages and direct links
+  goes straight into your library. Files you upload fill in the rest of a playlist.
+- **No duplicates.** MixCrate checks the folders you pick and skips songs you already have.
+- **Organized and tagged.** One folder layout by artist and album, with tags, cover art and
+  playlist files.
+- **Analyzed.** BPM, beat grid, key in musical, Camelot and Open Key notation, loudness, energy,
+  structure and cue points.
+- **Set planning.** Orders tracks by tempo, harmonic mixing and an energy curve, explains each
+  transition, and exports M3U8 or Rekordbox XML.
+
+## Quick start
+
+Needs Python 3.11+ and ffmpeg (`brew install ffmpeg` on a Mac, `sudo apt install ffmpeg` on Linux).
 
 ```bash
-brew install ffmpeg
-```
-
-```bash
+git clone https://github.com/BryceOB13/mixcrate.git
+cd mixcrate
+python3 -m venv .venv && source .venv/bin/activate
 pip install ".[web,analysis]"
-```
-
-`analysis` adds librosa for beat and key detection; without it MixCrate uses its built-in analyzer.
-`web` adds the browser UI.
-
-```bash
 cp examples/config.yaml mixcrate.yaml
+mixcrate web --open
 ```
 
-```bash
-mixcrate config validate
-```
+The page opens in your browser. Paste a link, press **Look up**, then **Download**. On a Mac you
+can start it the next time by double-clicking `MixCrate.command`.
+
+`web` adds the browser page. `analysis` adds librosa for beat and key detection; without it
+MixCrate uses its built-in analyzer.
+
+Music is saved to `~/Downloads/MixCrate`, and `~/Downloads` and `~/Desktop` are checked for songs
+you already have. Both are yours to change, in the page or in `mixcrate.yaml`.
+
+## Use it in the browser
+
+`mixcrate web --open` starts a page on your computer with four tabs.
+
+![The Add music page: pasted links shown as crates of tracks, with one Download button](docs/images/add-music.png)
+
+**Add music.** Paste or drop any number of links, or type a song name. Each link becomes a crate
+with one spine per track, taller for longer tracks, and a count of what is ready. Every track is
+**Ready**, **Already have** or **Needs a file**. **Download** saves the ready tracks into the folder
+shown at the bottom of the page, tagged and analyzed.
+
+- **Upload files** adds audio from your computer, organized the same way. Uploads also fill in the
+  matching tracks of any playlist on the page.
+- **Folders to check** picks where MixCrate looks for songs you already have. They are marked **On
+  your device** and not downloaded again. Files kept only in iCloud are matched by name.
+- **Change folder** picks where music is saved, and remembers it in your config.
+
+**Library.** Everything you have, with BPM, key and energy, filtered as you type.
+
+**Plan a set.** Orders a playlist, or the whole library, along an energy curve and says why each
+track follows the one before it.
+
+![The Plan a set page: an energy strip above a table of tracks with BPM, key and a reason for each step](docs/images/plan-a-set.png)
+
+**Artists.** Import artist profiles. Their tags are applied to those artists' tracks.
+
+## What each link gives you
+
+| You paste | MixCrate reads | Audio |
+|---|---|---|
+| Internet Archive item, collection or search | Every track of each item, in the best format it offers | Downloaded |
+| Podcast, RSS or Atom feed | Every episode, with its show, season, number, date and artwork | Downloaded |
+| Web page or directory listing | Audio files linked from the page and from the pages it links to | Downloaded |
+| `.m3u`, `.m3u8` or `.pls` playlist on the web | Every audio link in it | Downloaded |
+| Direct link to an audio file | The file | Downloaded |
+| Spotify, SoundCloud, YouTube or Deezer link | Tracks, albums, playlists, artist pages, profiles and channels | Matched to your uploads and the folders you check |
+| CSV, M3U, PLS or text setlist | Every row. Rows that are links are read like pasted ones | Matched the same way |
+| A song name | The best search result | Matched the same way |
+
+Links work with or without `https://`, and so do the short links from each service's Share button.
+Names, numbers and covers come from the page or feed first, and the file's own tags fill in the rest.
 
 ### No API keys needed
 
 Public links work out of the box. MixCrate reads the metadata each service already sends to
 logged-out visitors, so registering an app is optional:
 
-- **Spotify:** tracks, albums, playlists and artist pages. Public playlist pages expose up to
-  50 tracks and artist pages their top 10; MixCrate warns when a listing is capped rather than
-  silently treating it as complete.
-- **SoundCloud:** tracks, sets, uploads, likes and reposts, including paginated collections.
-- **YouTube:** videos, playlists and channels. A public page may show only the first part of a
-  large playlist or channel; MixCrate warns about that too.
+- **Spotify:** tracks, albums, the first 100 tracks of a playlist, and the releases shown on an
+  artist page.
+- **SoundCloud:** tracks, sets and profiles, with the profile's tracks, albums, sets, popular tracks,
+  likes and reposts, read to the end.
+- **YouTube:** videos, whole playlists, and a channel's videos, live and releases tabs, up to 5,000
+  videos.
+- **Deezer:** tracks, albums, playlists, and artist pages with every release.
 - **Search:** free-text search falls back to SoundCloud when Spotify refuses an anonymous query.
 
-Registered apps add complete Spotify and YouTube listings and, for Spotify, search and full track
-metadata. Set `MIXCRATE_SPOTIFY_CLIENT_ID` and `MIXCRATE_SPOTIFY_CLIENT_SECRET`,
-`MIXCRATE_SOUNDCLOUD_CLIENT_ID` and `MIXCRATE_SOUNDCLOUD_CLIENT_SECRET`, or
-`MIXCRATE_YOUTUBE_API_KEY` only when you need those extras. SoundCloud's original uploader file
-still requires OAuth; otherwise MixCrate uses its public stream.
+Registered apps add complete Spotify listings, Spotify search and full track metadata. Set
+`MIXCRATE_SPOTIFY_CLIENT_ID` and `MIXCRATE_SPOTIFY_CLIENT_SECRET`, `MIXCRATE_SOUNDCLOUD_CLIENT_ID`
+and `MIXCRATE_SOUNDCLOUD_CLIENT_SECRET`, or `MIXCRATE_YOUTUBE_API_KEY` only when you need those
+extras. A registered SoundCloud app also brings in the file an uploader offers with a track.
 
 For private Spotify playlists, set `MIXCRATE_SPOTIFY_ACCESS_TOKEN` to a user token with `playlist-read-private`.
 
-### Point it at your crates
+When a list can only be read in part, MixCrate says how much it read, and a later sync keeps the
+tracks it could not see.
+
+### Setlist files
+
+A CSV needs `artist` and `title` columns, or a `url` column. `album`, `isrc` and `duration` are used
+when they are there, and the column names that playlist exporters write are understood too. A text
+file takes one `Artist - Title` per line, with or without numbers and times.
+
+```csv
+artist,title,url
+Example Artist,Example Title,
+,,https://archive.org/details/<item>
+```
+
+### Folders to check
 
 `crate_folders` lists the places you already keep music: downloads, record pool folders, an old
-library. MixCrate matches playlist tracks against them by ISRC, artist, title, album and duration,
-and copies the best-quality match into the library. SoundCloud downloads, Internet Archive items and
-direct links are fetched for you. Anything still to find is listed as `missing`, with a store link
-when there is one.
+library. MixCrate matches playlist tracks against them by ISRC, artist, title, album and duration.
+In the browser a match is marked **On your device** and stays where it is. From the terminal the
+best-quality match is copied into the library. Internet Archive items, feed episodes and direct
+links are fetched for you, and anything still to find is listed as `missing`.
 
-## Use
+## Analyze BPM, key and energy
 
 ```bash
-mixcrate artists import examples/profiles.yaml
+mixcrate analyze ~/Downloads/MixCrate
+```
+
+```bash
+mixcrate library search --bpm-min 120 --bpm-max 128 --key 8A
+```
+
+Every track gets BPM and a beat grid, key in musical, Camelot and Open Key notation, loudness in
+LUFS, energy, structure and cue points. BPM and Camelot key are also written into the file's tags,
+so they show up in other music apps. Energy, danceability, valence and vocal presence are relative
+scores for comparing tracks with each other.
+
+## Plan a DJ set with harmonic mixing
+
+```bash
+mixcrate plan --target-energy rising --export set.m3u8
+```
+
+```text
+ 7. Dex Ferro - Neon Laundromat
+    122.0 -> 124.0 BPM (1.6% pitch), 8A -> 10B (key jump of 3), energy 0.27 -> 0.29
+ 8. Nadia Quill - Tidewater
+    124.0 -> 125.0 BPM (0.8% pitch), 10B -> 10B (same key), energy 0.29 -> 0.30
+ 9. Low Tide Radio - Soft Machines
+    125.0 -> 126.0 BPM (0.8% pitch), 10B -> 11A (key jump of 2), energy 0.30 -> 0.31
+10. Ines Vandal - Halfway House Party
+    126.0 -> 128.0 BPM (1.5% pitch), 11A -> 11B (compatible key), energy 0.31 -> 0.33
+```
+
+`--target-energy` takes `rising`, `falling`, `flat`, `peak` or `wave`. `--playlist` plans one
+playlist or setlist instead of the whole library, `--reference recorded-mix.mp3` follows the shape
+of a recorded mix, and `--export` writes M3U8 or Rekordbox XML.
+
+## Use it from the terminal
+
+| Command | What it does |
+|---|---|
+| `mixcrate pull playlist <link>` | Add a playlist, page, feed or setlist file. Also `pull album`, `pull track` and `pull artist` |
+| `mixcrate crawl <page>` | Follow a page's links and collect every audio file |
+| `mixcrate search "<artist and title>"` | Search for tracks |
+| `mixcrate analyze <folder>` | Analyze every audio file in a folder |
+| `mixcrate plan` | Order tracks into a set and explain each transition |
+| `mixcrate library search` | Filter the library by BPM, key and energy |
+| `mixcrate artists import <file>` | Import artist profiles. `artists list` shows them |
+| `mixcrate download --profile <file>` | Pull a playlist, or whole catalogs, by artist profile |
+| `mixcrate config validate` | Check your settings |
+| `mixcrate web` | Start the browser page |
+
+```bash
+mixcrate pull album "https://archive.org/details/<item>"
 ```
 
 ```bash
@@ -73,7 +191,7 @@ mixcrate pull playlist "https://open.spotify.com/playlist/<id>" --dry-run
 ```
 
 ```bash
-mixcrate pull album "https://archive.org/details/<item>"
+mixcrate pull artist "https://soundcloud.com/<user>"
 ```
 
 ```bash
@@ -81,43 +199,19 @@ mixcrate pull track "artist and title"
 ```
 
 ```bash
-mixcrate pull artist "https://soundcloud.com/<user>"
-```
-
-```bash
 mixcrate download --profile examples/profiles.yaml --playlist examples/setlist.csv
 ```
 
-```bash
-mixcrate analyze ./library
-```
-
-```bash
-mixcrate library search --bpm-min 120 --bpm-max 128 --key 8A
-```
-
-```bash
-mixcrate plan --playlist examples/setlist.csv --target-energy rising --export set.m3u8 --export set.xml
-```
-
-```bash
-mixcrate plan --reference recorded-mix.mp3
-```
-
-```bash
-mixcrate web
-```
-
-`download` with a profile and a playlist pulls the playlist and applies each artist's tags. Add
-`--catalog` to pull the artists' catalogs too, or leave out `--playlist` to pull only those.
-Every command takes `--json`.
+`--dry-run` shows what a pull would do first. `download` with a profile and a playlist pulls the
+playlist and applies each artist's tags. Add `--catalog` to pull the artists' catalogs too, or leave
+out `--playlist` to pull only those. Every command except `web` prints JSON with `--json`.
 
 ### Keep a playlist in sync
 
 Run the same `pull` again. New tracks are added and existing ones skipped, and tracks no longer in
 the playlist are reported. Add `--prune` to delete those from the library.
 
-### Crawl a site
+### Crawl a web page or podcast feed for audio files
 
 Point MixCrate at any page and it follows the links, collecting every audio file it finds.
 
@@ -127,9 +221,11 @@ mixcrate crawl "https://example.com/music" --depth 3 --max-pages 500 \
 ```
 
 `pull playlist <page-url>` crawls the same way, using the `crawl` config defaults. Pages are
-followed breadth-first, same host only unless you pass `--any-host`, and feeds found along the
-way contribute their enclosures. Hosts handled by their own providers, such as YouTube and
-Spotify, are skipped. Every setting can live in the config file:
+followed breadth-first, on the same host unless you pass `--any-host`, and audio they link to counts
+wherever it is hosted. Feeds and playlist files found along the way add their tracks. From a
+directory listing only the folders inside it are followed. When all the files come from one page,
+they are filed as an album under the page's title, numbered, with the page's cover, and the same
+track in several formats is saved once, in the best one. Every setting can live in the config file:
 
 ```yaml
 crawl:
@@ -180,37 +276,55 @@ through an HTTP proxy and the same download goes through.
 
 | Status | Meaning |
 |---|---|
-| `imported` | Copied from a crate folder |
+| `imported` | Added from a crate folder or an upload |
 | `downloaded` | Fetched from the source |
 | `skipped` | Already added from this source |
+| `owned` | Already in one of your crate folders, so the web page skips it |
 | `duplicate` | Same recording is already in the library |
 | `missing` | No audio found yet |
 | `failed` | Something went wrong; the reason is shown |
 
-## What you get
+## Folder layout
 
-    library/
+    MixCrate/
       playlists/Friday Warmup.m3u8
       Example Artist/album/2024 - Example Album/
         01-01 - Example Artist - Example Title [FLAC].flac
         cover.jpg  metadata.json  analysis.json  playlist.m3u8
 
-Naming is configurable; see [architecture.md](architecture.md#folder-layout-and-naming).
+Naming is a template you can change; see
+[docs/architecture.md](docs/architecture.md#folder-layout-and-naming). Lyrics found in a file's tags,
+or beside it as `.lrc`, are carried over.
 
-Energy, danceability, valence and vocal presence are estimates, best used to compare tracks with each
-other. Set `quality: mp3-320` to convert lossless files to MP3, or `lossless` to use only lossless ones.
+## Settings
 
-## Docker
+Everything lives in `mixcrate.yaml`; `examples/config.yaml` is a starting point with every option.
+
+| Setting | What it changes |
+|---|---|
+| `library_path` | Where music is saved. **Change folder** in the page sets it for you |
+| `crate_folders` | The folders checked for songs you already have. **Folders to check** in the page sets them |
+| `quality` | `best`, `mp3-320` to convert lossless files to MP3, or `lossless` to use only lossless ones |
+| `match_threshold` | How close a file has to be to count as the same song, from 50 to 100 |
+| `naming` | The folder and file name templates |
+| `analysis` | The analyzer to use and the BPM range to look in |
+| `crawl` | How far a page crawl goes |
+| `network` | Parallel downloads, request rate, retries and proxy |
+
+## Run it with Docker
 
 ```bash
 docker build -t mixcrate .
 ```
 
 ```bash
-docker run --rm -p 127.0.0.1:8765:8765 --env-file .env -v "$PWD/library:/data/library" -v "$PWD/crates:/data/crates:ro" mixcrate
+docker run --rm -p 127.0.0.1:8765:8765 -v "$PWD/library:/data/library" -v "$PWD/crates:/data/crates:ro" mixcrate
 ```
 
-## Develop
+Then open <http://127.0.0.1:8765>. To pass the optional `MIXCRATE_*` keys, copy `.env.example` to
+`.env`, fill in the ones you have, and add `--env-file .env`.
+
+## Development
 
 ```bash
 uv sync
@@ -220,4 +334,10 @@ uv sync
 uv run pytest
 ```
 
-Tests use mocked HTTP and synthesized audio. Design notes are in [architecture.md](architecture.md).
+```bash
+uv run ruff check src tests
+```
+
+Tests use mocked HTTP and synthesized audio. How the pieces fit together is in
+[docs/architecture.md](docs/architecture.md), and [CONTRIBUTING.md](CONTRIBUTING.md) walks through
+adding a new source.

@@ -36,7 +36,7 @@ class Analyzer:
         lib = _librosa()
         if lib is None and self.cfg.backend == "librosa":
             raise MissingDependency("librosa is not installed.",
-                                    'pip install "mixcrate[analysis]", or set analysis.backend: auto')
+                                    'pip install ".[analysis]" in the project folder, or set analysis.backend: auto')
         return lib
 
     def analyze(self, path: Path, content_hash: str = "") -> Analysis:

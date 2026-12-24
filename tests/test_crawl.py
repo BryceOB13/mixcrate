@@ -74,9 +74,10 @@ def test_crawl_is_breadth_first_and_survives_cycles():
     r = provider(site).resolve(SEED)
     assert r.kind == "playlist" and r.key == f"direct:crawl:{SEED}" and r.url == SEED
     assert r.title == "Crate"
-    assert urls(r) == [f"{SEED}a.mp3", f"{SEED}b.flac"]
-    assert [i.order for i in r.intents] == [1, 2]
-    assert site.fetched == ["/", "/page2"]
+    # An audio file a page links to counts wherever it is kept, and is not opened to find that out.
+    assert urls(r) == [f"{SEED}a.mp3", "https://other.test/x.mp3", f"{SEED}b.flac"]
+    assert [i.order for i in r.intents] == [1, 2, 3]
+    assert site.fetched == ["/", "/page2"] and not site.contacted("other.test")
     assert site.count("/a.mp3") == 0 and site.count("/b.flac") == 0
 
 

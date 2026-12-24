@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#e9ecec" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e1112" media="(prefers-color-scheme: dark)">
+<title>MixCrate</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3.5' fill='%23ffd21f'/%3E%3Cpath fill='%23111516' d='M3.25 5h2.2v8h-2.2zM6.9 3h2.2v8H6.9zM10.55 5h2.2v8h-2.2z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/ui/app.css">
+<script src="/ui/app.js" defer></script>
+</head>
+<body>
+<div class="shell">
+
+<header class="masthead">
+  <h1 class="brand">
+    <svg class="mark" viewBox="0 0 16 16" width="28" height="28" aria-hidden="true"><rect width="16" height="16" rx="3.5" fill="var(--accent)"/><path fill="var(--on-accent)" d="M3.25 5h2.2v8h-2.2zM6.9 3h2.2v8H6.9zM10.55 5h2.2v8h-2.2z"/></svg>
+    MixCrate
+  </h1>
+  <nav id="nav" aria-label="Main">
+    <button data-v="add" aria-current="page">Add music</button>
+    <button data-v="library">Library</button>
+    <button data-v="plan">Plan a set</button>
+    <button data-v="artists">Artists</button>
+  </nav>
+</header>
+
+<p id="error" class="alert" role="alert" hidden></p>
+
+<main>
+
+<!-- Add music: paste links or upload files, see every track, download what is ready. -->
+<section id="add" class="view" data-empty="true">
+  <h2>Paste links or upload files</h2>
+
+  <form id="drop" class="paste">
+    <label class="sr" for="paste">Links or song names</label>
+    <textarea id="paste" rows="1" placeholder="Links or song names" autocomplete="off" spellcheck="false" autofocus></textarea>
+    <div class="paste-actions">
+      <button type="button" id="pick" class="btn quiet">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 20h14"/></svg>
+        Upload files
+      </button>
+      <button class="btn ink">Look up <kbd aria-hidden="true">↵</kbd></button>
+    </div>
+  </form>
+  <input type="file" id="files" multiple hidden aria-label="Audio files">
+  <p id="hint" class="hint">Spotify, SoundCloud, YouTube, Deezer, Internet Archive, podcast feeds, or any page with audio files. Paste as many as you like, or type a song name. You can also drop audio files anywhere here.</p>
+
+  <!-- Shown until the first link or file arrives. -->
+  <div id="empty" class="empty-crate" aria-hidden="true">
+    <div class="tray"><div class="crate ghost"></div><div class="ruler"></div></div>
+    <div class="guide">
+      <p class="caption">Each link becomes a crate. One spine per track.</p>
+      <p class="legend">
+        <span><i class="sw ready"></i>Ready to download</span>
+        <span><i class="sw have"></i>Already have</span>
+        <span><i class="sw find"></i>Needs a file</span>
+        <span><i class="sw failed"></i>Failed</span>
+      </p>
+    </div>
+  </div>
+
+  <div id="sent"></div>
+  <div id="sources"></div>
+
+  <!-- Where music goes, and the one button that fetches it. Stays in reach while the page scrolls. -->
+  <div id="bar" class="dock" data-state="idle">
+    <div id="notice" class="fold" data-open="false" inert>
+      <div class="fold-in"><p class="dock-note"><span></span><button class="link" hidden></button></p></div>
+    </div>
+    <div class="dock-row">
+      <div class="to">
+        <div class="dest"><span class="label">Save to</span> <b id="dest"></b></div>
+        <div id="checks" class="checks"></div>
+        <div class="dock-links">
+          <button class="link" id="change">Change folder</button>
+          <button class="link" id="choose" aria-expanded="false" aria-controls="checked">Folders to check</button>
+          <button class="link" id="show">Show folder</button>
+        </div>
+      </div>
+      <button class="go" id="go" aria-disabled="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path class="arrow" d="M12 3v12m-5-5 5 5 5-5"/><path d="M5 20h14"/></svg>
+        <span class="label">Download</span>
+      </button>
+    </div>
+    <div id="checked" class="fold" data-open="false" inert></div>
+    <form id="folder" hidden>
+      <label class="sr" for="path">Folder path</label>
+      <input id="path" required placeholder="~/Downloads/MixCrate">
+      <button class="btn ink">Use folder</button>
+      <button type="button" class="btn quiet" id="nofolder">Cancel</button>
+    </form>
+    <div class="dock-progress" aria-hidden="true"></div>
+  </div>
+
+</section>
+
+<!-- Library: everything saved so far, filtered by text, tempo, key and energy. -->
+<section id="library" class="view" hidden>
+  <h2>Library</h2>
+  <form id="filter" class="fields">
+    <label class="wide">Artist, title or release<input name="q" type="search"></label>
+    <label>BPM from<input name="bpm_min" type="number" step="any"></label>
+    <label>BPM to<input name="bpm_max" type="number" step="any"></label>
+    <label>Key<select name="key"><option value="">Any</option></select></label>
+    <label>Energy from<input name="energy_min" type="number" min="0" max="1" step="0.05"></label>
+    <label>Energy to<input name="energy_max" type="number" min="0" max="1" step="0.05"></label>
+  </form>
+  <div id="tracks"></div>
+</section>
+
+<!-- Plan a set: order a playlist, or the whole library, along an energy curve. -->
+<section id="plan" class="view" hidden>
+  <h2>Plan a set</h2>
+  <form id="planner" class="fields">
+    <label class="wide">Playlist link (blank uses the whole library)<input name="playlist"></label>
+    <label>Energy<select name="curve"><option>rising</option><option>peak</option><option>wave</option><option>flat</option><option>falling</option></select></label>
+    <label>Tracks<input name="limit" type="number" min="1"></label>
+    <button class="btn ink">Plan set</button>
+  </form>
+  <div id="set"></div>
+</section>
+
+<!-- Artists: profiles whose tags are applied to matching tracks. -->
+<section id="artists" class="view" hidden>
+  <h2>Artists</h2>
+  <form id="upload" class="fields">
+    <label>Profile file (YAML, JSON or CSV)<input type="file" name="file" accept=".yaml,.yml,.json,.csv" required></label>
+    <button class="btn ink">Import</button>
+  </form>
+  <div id="people"></div>
+</section>
+
+<p id="say" class="sr" role="status"></p>
+</main>
+</div>
+
+<!-- Covers the page while files or links are dragged over it. -->
+<div id="veil" aria-hidden="true"><p>Drop audio files or links</p></div>
+</body>
+</html>
