@@ -7,10 +7,11 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from .. import audio
 from ..config import Download
 from ..errors import AcquisitionUnavailable, AnalysisError, MissingDependency, ProviderError
 from ..http import Progress
-from ..matching import ranked
+from ..matching import MAX_DURATION_DIFFERENCE, ranked
 from ..models import TrackIntent
 from .base import AUDIO_EXTS, split_title
 
@@ -183,10 +184,10 @@ class Downloader:
 
     def _native_mp3(self, raw: Path, dest: Path) -> Path:
         """Keep native downloads consistent with the optional backend without re-encoding MP3s."""
-        from ..audio import probe, to_mp3
+        from ..audio import to_mp3
 
         try:
-            info = probe(raw)
+            info = audio.probe(raw)
             if info.ext == "mp3":
                 return raw if raw.suffix.lower() == ".mp3" else raw.replace(dest.with_name(f"{dest.name}.mp3"))
             out = dest.with_name(f"{dest.name}.mp3")
@@ -237,17 +238,39 @@ class Downloader:
 
     def fetch(self, intent: TrackIntent, dest: Path, quality: str = "best",
               progress: Progress | None = None, avoid: frozenset[str] = frozenset()) -> Path:
-        """Walk every match until a file appears, instead of giving up on the first refusal."""
-        tried, last = 0, None
+        """Walk every match until a verified file appears, instead of giving up on the first refusal."""
+        failures: list[tuple[TrackIntent, ProviderError]] = []
         for hit in self.alternatives(intent, avoid):
             try:
-                return self.download(hit.source_url, dest, quality, progress)
+                made = self.download(hit.source_url, dest, quality, progress)
+                self._verify_duration(intent, made)
+                return made
             except AcquisitionUnavailable:
                 raise
-            except ProviderError as e:  # blocked, removed or unplayable upload: the next one gets a turn
-                tried, last = tried + 1, e
-        raise ProviderError(f"None of the {tried} candidates for {intent.label} could be fetched.",
-                            last.hint if last else None)
+            except ProviderError as e:  # blocked, removed or wrong upload: the next one gets a turn
+                failures.append((hit, e))
+        tried = len(failures)
+        details = " | ".join(f"{h.source_platform} '{h.title}': {e.message}" for h, e in failures[-3:])
+        hint = next((e.hint for _, e in reversed(failures) if e.hint), None)
+        message = f"None of the {tried} candidates for {intent.label} could be fetched."
+        raise ProviderError(f"{message} {details}" if details else message, hint)
+
+    def _verify_duration(self, intent: TrackIntent, path: Path) -> None:
+        """Reject a mislabeled upload when the real audio length contradicts the requested recording."""
+        if not intent.duration:
+            return
+        try:
+            actual = audio.probe(path).duration
+        except AnalysisError as e:
+            path.unlink(missing_ok=True)
+            raise ProviderError(f"The downloaded candidate could not be verified: {e.message}", e.hint) from e
+        difference = abs(actual - intent.duration)
+        if not actual or difference > MAX_DURATION_DIFFERENCE:
+            path.unlink(missing_ok=True)
+            raise ProviderError(
+                f"Rejected a different recording or edit: the downloaded audio is {actual:.1f}s, "
+                f"but {intent.label} is {intent.duration:.1f}s (difference {difference:.1f}s; "
+                f"limit {MAX_DURATION_DIFFERENCE:.0f}s).")
 
     @staticmethod
     def _clear(dest: Path) -> None:

@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+- Download matching now rejects unrequested clean, remix, sped-up and other recording variants,
+  searches ten candidates per source, and verifies the actual audio duration before filing it.
+  A mislabeled upload that differs by more than five seconds is deleted and the next candidate is
+  tried; candidate errors retain the individual reasons for the failure.
 - Built-in YouTube and SoundCloud search and audio acquisition can work without yt-dlp.
   SoundCloud progressive and HLS streams work natively; YouTube accepts directly supplied audio
   URLs. yt-dlp is included in every installation as a fallback for other stream forms, and its

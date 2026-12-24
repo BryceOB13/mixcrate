@@ -257,10 +257,12 @@ macOS command independent of MixCrate, run `brew install yt-dlp ffmpeg`.
 Spotify and Deezer provide track metadata rather than full-length audio files. Their tracks and
 metadata-only setlist rows are matched against YouTube and SoundCloud search results, and only a
 candidate that clears `match_threshold` is downloaded, so a weak match fails loudly instead of saving
-the wrong song. `download.sources` controls which catalogues are searched and their order. Searching
-never opens the videos it lists. When one catalogue is unavailable, the other still answers; when
-the best match is blocked or taken down, the next candidate gets a turn before the track is
-reported missing. SoundCloud uses the uploader's own file when there is one; otherwise its public
+the wrong song. Unrequested clean, remix, live, sped-up and other version labels are rejected, and the
+recording's duration must be within five seconds both in search metadata and in the actual downloaded
+audio. A failed post-download check deletes the file instead of filing it. `download.sources` controls
+which catalogues are searched and their order. Searching never opens the videos it lists. When one
+catalogue is unavailable, the other still answers; when the best match is blocked, taken down or fails
+verification, the next candidate gets a turn before the track is reported missing. SoundCloud uses the uploader's own file when there is one; otherwise its public
 progressive and HLS streams are fetched natively. YouTube downloads native audio URLs when the
 public player supplies them, without deciphering protected signatures. Native and yt-dlp streams
 come out as MP3 at `mp3_bitrate`, then go through the normal tagging and analysis.
@@ -276,7 +278,7 @@ download:
   cookies_file: ./cookies.txt   # Netscape format, an alternative to the line above
   proxy: null
   mp3_bitrate: 320
-  search_results: 5
+  search_results: 10
   sources: [youtube, soundcloud]  # tried in this order
 ```
 

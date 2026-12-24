@@ -25,7 +25,7 @@ download:
   cookies_file: null         # Netscape cookies.txt; also used for ordinary HTTP fetches
   proxy: null                # shared by native downloads and yt-dlp; overrides network.proxy
   mp3_bitrate: 320
-  search_results: 5          # candidates per source, scored against the requested track
+  search_results: 10         # candidates per source, scored against the requested track
   sources: [youtube, soundcloud]  # tried in this order; one source can cover for the other
 analysis:
   enabled: true

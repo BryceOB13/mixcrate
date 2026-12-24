@@ -215,7 +215,7 @@ def test_native_candidates_fall_through_without_ytdlp(tmp_path, songs, monkeypat
     ])
     monkeypatch.setitem(sys.modules, "yt_dlp", None)
     intent = TrackIntent(source_platform="spotify", platform_id="spotify1", title="Night Drive",
-                         primary_artist="Artist One", all_artists=["Artist One"], duration=240)
+                         primary_artist="Artist One", all_artists=["Artist One"])
     got = downloader(provider, sources=["youtube"]).fetch(intent, tmp_path / "track")
     assert got.name == "track.mp3"
     assert "https://www.youtube.com/watch?v=video000001" in asked

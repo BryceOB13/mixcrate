@@ -111,6 +111,26 @@ def test_matching():
     assert score(want, T("Glow", "Someone Else", duration=200)).total < 80
 
 
+def test_a_clean_label_after_the_featured_artists_is_not_lost():
+    want = T("Gotta Blast (feat. Diego Money & Bandman Fari)", "Tay-K", duration=131)
+    got = T("Gotta Blast ft. Diego Money, BandMan Fari (Clean Version)", "Tay-K", duration=132)
+    result = score(want, got)
+    assert result.total < 80
+    assert "clean" in result.reason
+
+
+@pytest.mark.parametrize("title", ["Glow (Clean Version)", "Glow (Fast)", "Glow (Bass Boosted)",
+                                   "Glow (Chopped Not Slopped)", "Glow (Gay Parody)", "Glow (432Hz)"])
+def test_unrequested_recording_versions_are_rejected(title):
+    assert score(T("Glow", duration=200), T(title, duration=200)).total < 80
+
+
+def test_the_gotta_blast_duration_mismatch_is_rejected():
+    want = T("Gotta Blast (feat. Diego Money & Bandman Fari)", "Tay-K", duration=131)
+    got = T("Gotta Blast", "Tay-K", duration=138.612)
+    assert score(want, got).total == 60
+
+
 def test_upload_marketing_is_not_part_of_the_title():
     want = T("Night Drive", duration=200)
     assert score(want, T("Night Drive (Official Video)", duration=200)).total > 90
