@@ -11,8 +11,15 @@ analyzed DJ library, then plans mixes from it.
 | YouTube | Data API v3: video, playlist, channel | Matched to your crate folders |
 | SoundCloud | API: track, playlist, user, likes, reposts | Track download, or matched to your crate folders |
 | Internet Archive | Metadata API | File download |
-| Direct URL / RSS / page links | HTTP | File download |
+| Direct URL / RSS / page links | HTTP, crawled pages | File download |
 | Setlist (CSV, M3U) | File | Matched to your crate folders |
+
+A page URL is crawled breadth-first, from the seed out to `crawl.depth` link hops
+and at most `crawl.max_pages` fetched pages, staying on the seed host and its
+subdomains unless `crawl.same_host` is false. Links are filtered by the optional
+`crawl.include` / `crawl.exclude` regexes, feeds found along the way are parsed for
+enclosures, and only audio links become `TrackIntent`s: nothing is downloaded or
+HEADed during the crawl, and cycles are cut by a seen set.
 
 Crate folders are the places you already keep music, such as a downloads or record
 pool folder. Tracks with no audio yet are listed as `missing`, with a store link when

@@ -23,6 +23,14 @@ analysis:
   min_bpm: 70
   max_bpm: 180
 
+# Used when a page URL is crawled: mixcrate crawl, or pull playlist <page-url>.
+crawl:
+  depth: 2               # link hops to follow from the page you pass
+  max_pages: 200         # pages to fetch at most
+  same_host: true        # stay on the seed host and its subdomains
+  include: []            # regexes a link must match, e.g. ['\.mp3$|\.flac$']
+  exclude: []            # regexes that skip a link, e.g. ['/live/']
+
 # Read from the environment, so this file is safe to share.
 spotify:
   client_id: ${MIXCRATE_SPOTIFY_CLIENT_ID}

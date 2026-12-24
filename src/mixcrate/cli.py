@@ -12,10 +12,11 @@ from rich.markup import escape
 from rich.table import Table
 
 from .app import App
-from .config import find_config, load_config
+from .config import Crawl, find_config, load_config
 from .errors import MissingDependency, MixCrateError
 from .models import Event, LibraryTrack
 from .pipeline import Report
+from .providers import DirectProvider
 from .setlists import load_profiles
 
 cli = typer.Typer(no_args_is_help=True, help="Build, organize, analyze and sequence a DJ library.",
@@ -97,7 +98,10 @@ ARTIST = {"artist", "user", "tracks"}
 
 @pull.command("playlist")
 def pull_playlist(url: str, dry_run: Dry = False, prune: Prune = False, as_json: Json = False):
-    """Playlist, likes or reposts URL, web page or feed of audio files, or a CSV/M3U setlist."""
+    """Playlist, likes or reposts URL, web page or feed of audio files, or a CSV/M3U setlist.
+
+    A web page is crawled using the `crawl` config defaults.
+    """
     _pull(url, dry_run, prune, as_json, {"playlist", "likes", "reposts", "setlist", "album"})
 
 
@@ -117,6 +121,27 @@ def pull_track(ref: str, dry_run: Dry = False, as_json: Json = False):
 def pull_artist(url: str, dry_run: Dry = False, prune: Prune = False, as_json: Json = False):
     """Artist, user or channel URL."""
     _pull(url, dry_run, prune, as_json, ARTIST)
+
+
+@cli.command()
+def crawl(url: str,
+          depth: Annotated[int, typer.Option("--depth", "-d", min=0, max=10,
+                                            help="How many link hops to follow.")] = 2,
+          max_pages: Annotated[int, typer.Option("--max-pages", min=1, max=5000,
+                                                 help="Maximum pages to fetch.")] = 200,
+          any_host: Annotated[bool, typer.Option("--any-host",
+                                                 help="Follow links to other hosts too.")] = False,
+          include: Annotated[Optional[list[str]], typer.Option("--include", "-i",
+                                                               help="Only URLs matching this regex.")] = None,
+          exclude: Annotated[Optional[list[str]], typer.Option("--exclude", "-x",
+                                                               help="Skip URLs matching this regex.")] = None,
+          dry_run: Dry = False, as_json: Json = False):
+    """Crawl a page recursively and pull every audio file it links to."""
+    with app() as a:
+        settings = Crawl(depth=depth, max_pages=max_pages, same_host=not any_host,
+                         include=include or [], exclude=exclude or [])
+        resolved = DirectProvider(a.http, settings).resolve(url)
+        finish([a.pipeline.pull(resolved, dry_run, False, listener(as_json), a.artist_tags())], as_json)
 
 
 @cli.command()
