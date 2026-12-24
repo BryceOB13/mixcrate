@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from rapidfuzz import fuzz
 
+from .errors import AcquisitionUnavailable
 from .models import TrackIntent
 
 VERSION_WORDS = {"remix", "live", "acoustic", "instrumental", "acapella", "cover", "karaoke", "slowed", "sped",
@@ -15,6 +16,9 @@ VERSION_WORDS = {"remix", "live", "acoustic", "instrumental", "acapella", "cover
 _DROP = re.compile(r"[\(\[]\s*(original mix|remaster(ed)?( \d{4})?|\d{4} remaster(ed)?|album version|explicit|clean)\s*[\)\]]"
                    r"|\s+-\s+(\d{4} )?remaster(ed)?( \d{4})?$", re.I)
 _FEAT = re.compile(r"\s*[\(\[]?\b(feat\.?|ft\.?|featuring)\s+([^)\]]+)[\)\]]?", re.I)
+# YouTube uploads shout their marketing in the title; it is not part of the recording's name.
+_NOISE = re.compile(r"\b(officiel|official|music video|video|videoclip|audio|lyrics?|visuali[sz]er|hd|hq|uhd|"
+                    r"[48]k|mv|clip|premiere)\b", re.I)
 
 
 @dataclass
@@ -30,7 +34,7 @@ def slug(text: str) -> str:
 
 
 def clean_title(title: str) -> str:
-    return slug(_FEAT.sub("", _DROP.sub("", title)))
+    return slug(_FEAT.sub("", _NOISE.sub(" ", _DROP.sub("", title))))
 
 
 def norm_isrc(v: str | None) -> str:
@@ -86,3 +90,15 @@ def best(want: TrackIntent, candidates: list, threshold: float, quality=lambda c
         return None
     top = max(s.total for _, s in scored)
     return max((x for x in scored if x[1].total >= top - 3), key=lambda x: (quality(x[0]), x[1].total))
+
+
+def ranked(want: TrackIntent, hits: list[TrackIntent], threshold: float) -> list[TrackIntent]:
+    """Candidates good enough to try, best first. Raises when none of them is."""
+    scored = [(h, score(want, h)) for h in hits]
+    scored = [(h, s) for h, s in scored if s.total >= threshold]
+    if not scored:
+        raise AcquisitionUnavailable(
+            f"Nothing matched {want.label} well enough to download.",
+            f"No candidate scored {threshold:.0f} or better. Find it by hand with "
+            f'mixcrate search "{want.label}".')
+    return [h for h, _ in sorted(scored, key=lambda hs: hs[1].total, reverse=True)]

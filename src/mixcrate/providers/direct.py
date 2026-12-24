@@ -278,6 +278,9 @@ class DirectProvider(Extractor):
         formats = [Format(url=url, ext=ext, lossless=ext in LOSSLESS).model_dump()] if ext else []
         return intent.model_dump(exclude_none=True) | {"formats": formats}
 
+    def can_download(self, intent: TrackIntent) -> bool:
+        return True
+
     def download(self, intent: TrackIntent, dest: Path, quality="best", progress=None) -> Path:
         if not self.suitable(intent.download_url or intent.source_url):
             raise UnsupportedURL("This link is not a direct audio file.")

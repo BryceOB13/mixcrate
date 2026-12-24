@@ -10,6 +10,7 @@ dependencies = [
 ]
 [project.optional-dependencies]
 web = ["fastapi>=0.111", "uvicorn>=0.30", "python-multipart>=0.0.9"]
+download = ["yt-dlp>=2025.1.1"]
 analysis = ["librosa>=0.10.2"]
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6", "fastapi>=0.111", "uvicorn>=0.30", "python-multipart>=0.0.9"]

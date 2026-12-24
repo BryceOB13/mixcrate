@@ -33,6 +33,7 @@ state: dict = {"config": None}
 Json = Annotated[bool, typer.Option("--json", help="Print JSON.")]
 Dry = Annotated[bool, typer.Option("--dry-run", help="Show what would happen without changing anything.")]
 Prune = Annotated[bool, typer.Option("--prune", help="Delete library files for tracks no longer in the source.")]
+Fetch = Annotated[bool, typer.Option("--download", help="Fetch audio with yt-dlp when the source hosts none.")]
 
 
 @cli.callback()
@@ -41,8 +42,9 @@ def _root(config_file: Annotated[Optional[Path], typer.Option("--config", "-c", 
 
 
 @contextmanager
-def app():
-    a = App(load_config(state["config"]))
+def app(download: bool = False):
+    cfg = load_config(state["config"])
+    a = App(cfg, download=True) if download else App(cfg)
     try:
         yield a
     finally:
@@ -84,8 +86,8 @@ def finish(reports: list[Report], as_json: bool) -> None:
         raise typer.Exit(1)
 
 
-def _pull(ref: str, dry_run: bool, prune: bool, as_json: bool, kinds: set[str]) -> None:
-    with app() as a:
+def _pull(ref: str, dry_run: bool, prune: bool, as_json: bool, kinds: set[str], download: bool = False) -> None:
+    with app(download) as a:
         resolved = a.registry.resolve(ref)
         if resolved.kind not in kinds:
             raise MixCrateError(f"That link is a {resolved.kind}, not a {min(kinds)}.",
@@ -97,30 +99,33 @@ ARTIST = {"artist", "user", "tracks"}
 
 
 @pull.command("playlist")
-def pull_playlist(url: str, dry_run: Dry = False, prune: Prune = False, as_json: Json = False):
+def pull_playlist(url: str, dry_run: Dry = False, prune: Prune = False, as_json: Json = False,
+                  download: Fetch = False):
     """Playlist, likes or reposts URL, web page or feed of audio files, or a CSV/M3U setlist.
 
     A web page is crawled using the `crawl` config defaults.
     """
-    _pull(url, dry_run, prune, as_json, {"playlist", "likes", "reposts", "setlist", "album"})
+    _pull(url, dry_run, prune, as_json, {"playlist", "likes", "reposts", "setlist", "album"}, download)
 
 
 @pull.command("album")
-def pull_album(url: str, dry_run: Dry = False, prune: Prune = False, as_json: Json = False):
+def pull_album(url: str, dry_run: Dry = False, prune: Prune = False, as_json: Json = False,
+               download: Fetch = False):
     """Album or EP URL."""
-    _pull(url, dry_run, prune, as_json, {"album", "playlist"})  # SoundCloud albums are playlists
+    _pull(url, dry_run, prune, as_json, {"album", "playlist"}, download)  # SoundCloud albums are playlists
 
 
 @pull.command("track")
-def pull_track(ref: str, dry_run: Dry = False, as_json: Json = False):
+def pull_track(ref: str, dry_run: Dry = False, as_json: Json = False, download: Fetch = False):
     """Track URL, or free text to search for."""
-    _pull(ref, dry_run, False, as_json, {"track", "search"})
+    _pull(ref, dry_run, False, as_json, {"track", "search"}, download)
 
 
 @pull.command("artist")
-def pull_artist(url: str, dry_run: Dry = False, prune: Prune = False, as_json: Json = False):
+def pull_artist(url: str, dry_run: Dry = False, prune: Prune = False, as_json: Json = False,
+                download: Fetch = False):
     """Artist, user or channel URL."""
-    _pull(url, dry_run, prune, as_json, ARTIST)
+    _pull(url, dry_run, prune, as_json, ARTIST, download)
 
 
 @cli.command()
@@ -148,11 +153,11 @@ def crawl(url: str,
 def download(profile: Annotated[Optional[Path], typer.Option(help="Artist profile file.")] = None,
              playlist: Annotated[Optional[str], typer.Option(help="Playlist URL or setlist file.")] = None,
              catalog: Annotated[bool, typer.Option(help="With --playlist, also pull each artist's catalog.")] = False,
-             dry_run: Dry = False, prune: Prune = False, as_json: Json = False):
+             dry_run: Dry = False, prune: Prune = False, as_json: Json = False, fetch: Fetch = False):
     """Import profiles and pull a playlist, tagging tracks by those artists. Without --playlist, pull their catalogs."""
     if not profile and not playlist:
         raise MixCrateError("Nothing to download.", "Pass --profile, --playlist, or both.")
-    with app() as a:
+    with app(fetch) as a:
         profiles = load_profiles(profile) if profile else []
         a.import_artists(profiles)
         refs = [playlist] if playlist else []

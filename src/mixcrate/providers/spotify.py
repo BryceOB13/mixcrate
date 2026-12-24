@@ -1,18 +1,26 @@
-"""Spotify Web API client: tracks, albums, playlists, artists and search."""
+"""Spotify metadata: the Web API when an app is registered, the public embed pages otherwise."""
 from __future__ import annotations
 
 import re
 import threading
 import time
+from pathlib import Path
 from typing import ClassVar
 
 from ..config import OAuthCredentials
-from ..errors import ConfigError, ProviderError, UnsupportedURL
+from ..errors import AcquisitionUnavailable, ConfigError, ProviderError, UnsupportedURL
 from ..http import Http
 from ..models import Resolved, TrackIntent
+from . import public
 from .base import Extractor
+from .ytdlp import Downloader
 
 API = "https://api.spotify.com/v1"
+# Any public track seeds an anonymous session; Spotify hands one to every embed page.
+BOOTSTRAP = "https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT"
+EMBED = "https://open.spotify.com/embed/{kind}/{sid}"
+PLAYLIST_PAGE = 50
+ARTIST_TOP = 10
 
 
 class SpotifyProvider(Extractor):
@@ -20,18 +28,18 @@ class SpotifyProvider(Extractor):
     _VALID_URL = (r"(?:https?://open\.spotify\.com/(?:intl-[\w-]+/)?(?:embed/)?|spotify:)"
                   r"(?P<kind>track|album|playlist|artist)[/:](?P<id>[A-Za-z0-9]{10,})")
 
-    def __init__(self, http: Http, creds: OAuthCredentials):
+    def __init__(self, http: Http, creds: OAuthCredentials, downloader: Downloader | None = None):
         super().__init__(http)
         self.creds = creds
+        self.downloader = downloader
         self._token: str | None = creds.access_token
         self._expires = float("inf") if creds.access_token else 0.0
+        self._anonymous = False
         self._lock = threading.Lock()
 
     def _auth(self) -> dict:
         if not self.creds.configured:
-            raise ConfigError("Spotify credentials are not configured.",
-                              "Create an app at https://developer.spotify.com/dashboard and set "
-                              "MIXCRATE_SPOTIFY_CLIENT_ID and MIXCRATE_SPOTIFY_CLIENT_SECRET.")
+            return {"Authorization": f"Bearer {self._anonymous_token()}"}
         with self._lock:
             if time.time() >= self._expires:
                 r = self.http.request("POST", "https://accounts.spotify.com/api/token",
@@ -44,12 +52,36 @@ class SpotifyProvider(Extractor):
                 self._token, self._expires = body["access_token"], time.time() + body["expires_in"] - 60
         return {"Authorization": f"Bearer {self._token}"}
 
+    def _anonymous_token(self) -> str:
+        """The token Spotify puts in every embed page for logged-out visitors."""
+        with self._lock:
+            if time.time() >= self._expires:
+                _, session = public.spotify_embed(self.http.get(BOOTSTRAP).text)
+                token = session.get("accessToken")
+                if not token:
+                    raise ConfigError("Spotify no longer hands out an anonymous session.",
+                                      "Create an app at https://developer.spotify.com/dashboard and set "
+                                      "MIXCRATE_SPOTIFY_CLIENT_ID and MIXCRATE_SPOTIFY_CLIENT_SECRET.")
+                self._token, self._anonymous = token, True
+                expires = (session.get("accessTokenExpirationTimestampMs") or 0) / 1000
+                self._expires = min(expires - 60, time.time() + 1800) if expires else time.time() + 600
+            return self._token
+
     def _api(self, path: str, **params) -> dict:
         url = path if path.startswith("https://") else API + path
         if not url.startswith(API + "/"):  # `next` links come from the response
             raise ProviderError("Spotify returned an unexpected pagination URL.")
         r = self.http.request("GET", url, headers=self._auth(), params=params or None)
+        if r.status_code == 429:
+            raise ProviderError("Spotify is rate limiting this IP.",
+                                "Wait a few minutes, or set MIXCRATE_SPOTIFY_CLIENT_ID and "
+                                "MIXCRATE_SPOTIFY_CLIENT_SECRET to search under your own quota.")
         if r.status_code in (401, 403):
+            if self._anonymous:
+                self._expires = 0.0
+                raise ProviderError(f"Spotify refused the anonymous session (HTTP {r.status_code}).",
+                                    "Private playlists need MIXCRATE_SPOTIFY_ACCESS_TOKEN from a user login "
+                                    "with the playlist-read-private scope.")
             raise ProviderError(f"Spotify refused access (HTTP {r.status_code}).",
                                 "Private playlists need MIXCRATE_SPOTIFY_ACCESS_TOKEN from a user login with the "
                                 "playlist-read-private scope. The app owner also needs Spotify Premium.")
@@ -104,6 +136,8 @@ class SpotifyProvider(Extractor):
         if not m:
             raise UnsupportedURL(f"Not a Spotify track, album, playlist or artist link: {url}")
         kind, sid = m["kind"], m["id"]
+        if not self.creds.configured:
+            return self._public(kind, sid)
         canonical = f"https://open.spotify.com/{kind}/{sid}"
         if kind == "track":
             intents = [self._intent(self._api(f"/tracks/{sid}"), order=1)]
@@ -130,6 +164,67 @@ class SpotifyProvider(Extractor):
                         intents.append(t.model_copy(update={"order": len(intents) + 1}))
         return Resolved(kind=kind, key=f"spotify:{kind}:{sid}", title=title, url=canonical, intents=intents)
 
+    def _public(self, kind: str, sid: str) -> Resolved:
+        """No app registered, so read the embed page Spotify renders for everyone."""
+        entity, _ = public.spotify_embed(self.http.get(EMBED.format(kind=kind, sid=sid)).text)
+        if (entity.get("id") or sid) != sid:
+            raise ProviderError(f"Spotify's embed page for {sid} describes a different item.",
+                                "Check the link.")
+        if kind == "track":
+            intents = [self._embed_intent(entity, entity, 1, album=False)]
+        else:
+            intents = [self._embed_intent(t, entity, n, album=kind == "album")
+                       for n, t in enumerate(entity.get("trackList") or [], 1)
+                       if str(t.get("uri") or "").startswith("spotify:track:")]
+        warnings = []
+        if kind == "playlist" and len(intents) >= PLAYLIST_PAGE:
+            warnings.append(f"{entity.get('name')} lists {len(intents)} tracks, which is all Spotify's "
+                            "public page shows; tracks past that need a registered app.")
+        if kind == "artist":
+            warnings.append(f"Spotify's public page lists the top {ARTIST_TOP} tracks of {entity.get('name')}.")
+        return Resolved(kind=kind, key=f"spotify:{kind}:{sid}", title=entity.get("name") or sid,
+                        url=f"https://open.spotify.com/{kind}/{sid}", intents=intents, warnings=warnings)
+
+    def _embed_intent(self, rec: dict, entity: dict, order: int, album: bool) -> TrackIntent:
+        """One trackList entry, or the entity itself for a single track."""
+        uri = str(rec.get("uri") or "")
+        pid = uri.rsplit(":", 1)[-1] if uri.startswith("spotify:track:") else str(entity.get("id") or "")
+        if rec.get("artists"):
+            artists = [a["name"] for a in rec["artists"] if a.get("name")] or ["Unknown Artist"]
+        else:
+            artists = [a.strip() for a in re.split(r",\s*", rec.get("subtitle") or "") if a.strip()]
+            artists = artists or ["Unknown Artist"]
+        released = (entity.get("releaseDate") or {}).get("isoString") or ""
+        return TrackIntent(
+            source_platform=self.name, platform_id=pid,
+            source_url=f"https://open.spotify.com/track/{pid}" if pid else "",
+            title=rec.get("title") or rec.get("name") or "",
+            primary_artist=artists[0], all_artists=artists,
+            album=entity.get("name") if album else None,
+            album_artist=entity.get("subtitle") if album else None,
+            release_type="album" if album else "single",
+            release_date=released[:10] or None,
+            track_number=order if album else None, disc_number=1 if album else None,
+            duration=(rec.get("duration") or 0) / 1000 or None,
+            explicit=rec.get("isExplicit"), artwork_url=public.spotify_artwork(entity), order=order,
+        )
+
     def search(self, query: str, limit: int = 10) -> list[TrackIntent]:
-        page = self._api("/search", q=query, type="track", limit=min(limit, 10))
+        try:
+            page = self._api("/search", q=query, type="track", limit=min(limit, 10))
+        except ProviderError as e:
+            if self.creds.configured:
+                raise
+            raise ConfigError("Spotify will not search without a registered app.",
+                              f"{e.message} Searching SoundCloud instead works with no setup.") from None
         return [self._intent(t, order=n) for n, t in enumerate(page["tracks"]["items"], 1) if t]
+
+    def can_download(self, intent: TrackIntent) -> bool:
+        return self.downloader is not None
+
+    def download(self, intent: TrackIntent, dest: Path, quality="best", progress=None) -> Path:
+        """Spotify hosts no audio, so find the recording elsewhere and fetch that."""
+        if self.downloader is None:
+            raise AcquisitionUnavailable("Spotify provides metadata; no file was found in your crate folders.",
+                                         'Install the download extra: pip install "mixcrate[download]"')
+        return self.downloader.fetch(intent, dest, quality, progress)
