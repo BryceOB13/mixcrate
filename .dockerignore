@@ -1,0 +1,7 @@
+.git
+.venv
+library
+crates
+.env
+mixcrate.yaml
+**/__pycache__

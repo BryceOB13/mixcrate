@@ -1,0 +1,13 @@
+artists:
+  - artist_name: Example Artist One
+    tags: [house, warmup]
+    priority: 10
+  - artist_name: Example Artist Two
+    tags: [techno]
+    priority: 5
+    # Optional links, used by `mixcrate download --profile`:
+    # spotify_artist_url: https://open.spotify.com/artist/<id>
+    # soundcloud_user_url: https://soundcloud.com/<user>
+    # youtube_channel_url: https://www.youtube.com/@<handle>
+  - artist_name: Example Artist Three
+    tags: [disco, peak]
