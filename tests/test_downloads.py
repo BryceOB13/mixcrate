@@ -332,6 +332,7 @@ def test_app_wires_the_downloader_only_when_asked(cfg, web):
     on = App(cfg, transport=httpx.MockTransport(web), download=True)
     try:
         assert isinstance(on.downloader, Downloader)
+        assert set(on.downloader.native) == {"youtube", "soundcloud"}
         assert on.registry.for_url("https://www.youtube.com/watch?v=abc").can_download(yt_intent())
     finally:
         on.close()
@@ -345,6 +346,21 @@ def test_the_config_switches_the_downloader_on(cfg, web):
     try:
         assert a.downloader is not None
         assert a.downloader.threshold == cfg.match_threshold
+    finally:
+        a.close()
+
+
+def test_download_credentials_are_shared_with_native_http(cfg, web, tmp_path):
+    from mixcrate.app import App
+
+    cookies = tmp_path / "cookies.txt"
+    cookies.write_text("# Netscape HTTP Cookie File\n")
+    cfg.download.cookies_file = cookies
+    cfg.download.proxy = "http://proxy.test:8080"
+    a = App(cfg, transport=httpx.MockTransport(web), download=True)
+    try:
+        assert a.http.cfg.cookies_file == cookies
+        assert a.http.cfg.proxy == "http://proxy.test:8080"
     finally:
         a.close()
 

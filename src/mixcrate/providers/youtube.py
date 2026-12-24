@@ -13,7 +13,8 @@ from ..http import Http
 from ..models import Resolved, TrackIntent
 from . import public
 from .base import Extractor, split_title
-from .ytdlp import Downloader
+from .streams import audio_extension
+from .ytdlp import COOKIE_HINT, Downloader
 
 API = "https://www.googleapis.com/youtube/v3"
 WATCH = "https://www.youtube.com/watch?v={}"
@@ -88,6 +89,45 @@ class YouTubeProvider(Extractor):
         """Whether the Data API answers for a link. It lists a channel's uploads as one list, and finds a
         channel by id, handle or user name."""
         return tab == "videos" and kind != "custom"
+
+    def search(self, query: str, limit: int = 10) -> list[TrackIntent]:
+        """Search the same public results page a logged-out visitor sees."""
+        html = self.http.get("https://www.youtube.com/results", params={"search_query": query}).text
+        entries = public.youtube_entries(public.youtube_initial_data(html))
+        return [self._intent(entry, n) for n, entry in enumerate(entries[:limit], 1)]
+
+    def native_download(self, url: str, dest: Path, quality: str = "best", progress=None) -> Path:
+        """Download only audio URLs YouTube supplies directly; never decipher a protected signature."""
+        if quality == "lossless":
+            raise AcquisitionUnavailable("YouTube streams are lossy, so there is no lossless copy to fetch.",
+                                         "Set quality: best to accept the lossy stream.")
+        kind, vid = self.classify(url)
+        if kind != "video":
+            raise ProviderError("The native YouTube downloader accepts one video at a time.")
+        watch = WATCH.format(vid)
+        player = public.youtube_player(self.http.get(watch).text)
+        play = player.get("playabilityStatus") or {}
+        if play.get("status") not in (None, "OK"):
+            reason = play.get("reason") or play.get("status") or "This video is not playable."
+            hint = COOKIE_HINT if play.get("status") == "LOGIN_REQUIRED" else None
+            raise ProviderError(f"YouTube would not serve this video: {reason}", hint)
+        streaming = player.get("streamingData") or {}
+        formats = (streaming.get("formats") or []) + (streaming.get("adaptiveFormats") or [])
+        direct = [f for f in formats if isinstance(f, dict) and f.get("url")
+                  and str(f.get("mimeType") or "").lower().startswith("audio/")]
+        if not direct:
+            raise ProviderError(
+                "YouTube supplied no directly downloadable audio URL for this video.",
+                'The optional yt-dlp fallback handles more stream forms: pip install "mixcrate[download]"')
+
+        def rank(fmt: dict) -> tuple[int, int]:
+            bitrate = int(fmt.get("averageBitrate") or fmt.get("bitrate") or 0)
+            return (bitrate, int(fmt.get("contentLength") or 0))
+
+        chosen = max(direct, key=rank)
+        ext = audio_extension(chosen.get("mimeType") or "", chosen["url"])
+        return self.http.download(chosen["url"], dest.with_name(f"{dest.name}.{ext}"),
+                                  headers={"Referer": watch}, progress=progress)
 
     def can_download(self, intent: TrackIntent) -> bool:
         return self.downloader is not None

@@ -7,13 +7,13 @@ computer, then plans sets from it.
 
 | Source | Metadata | Audio |
 |---|---|---|
-| Spotify | Public embed pages, or Web API: track, album, playlist, artist | Matched to your crate folders, or downloaded with yt-dlp |
-| YouTube | Public pages, or Data API v3: video, playlist, channel | Matched to your crate folders, or downloaded with yt-dlp |
-| SoundCloud | Public web API, or OAuth API: track, playlist, user, likes, reposts | Uploader's file, yt-dlp stream, or matched to your crate folders |
-| Deezer | Public API: track, album, playlist, artist | Matched to your crate folders, or downloaded with yt-dlp |
+| Spotify | Public embed pages, or Web API: track, album, playlist, artist | Crate match, or a native YouTube/SoundCloud match with optional yt-dlp fallback |
+| YouTube | Public pages, or Data API v3: video, playlist, channel | Crate match, direct native audio URL, or optional yt-dlp fallback |
+| SoundCloud | Public web API, or OAuth API: track, playlist, user, likes, reposts | Uploader's file, native progressive/HLS stream, crate match, or optional yt-dlp fallback |
+| Deezer | Public API: track, album, playlist, artist | Crate match, or a native YouTube/SoundCloud match with optional yt-dlp fallback |
 | Internet Archive | Metadata API for items, collections and searches | File download |
 | Direct links, RSS and Atom feeds, web M3U and PLS files, pages | HTTP, crawled pages | File download |
-| Setlist (CSV, M3U, PLS, text) | File | Linked/local files, crate matches, or yt-dlp for metadata-only rows |
+| Setlist (CSV, M3U, PLS, text) | File | Linked/local files, crate matches, or native/fallback search for metadata-only rows |
 
 `providers/public.py` reads the JSON already present in public pages: Spotify's `__NEXT_DATA__`,
 SoundCloud's `__sc_hydration`, and YouTube's `ytInitialPlayerResponse` / `ytInitialData`.
@@ -37,8 +37,9 @@ Cycles are cut by a seen set.
 A field that was read from a file name or a page rather than stated by the source is listed
 in `TrackIntent.guessed`, and the downloaded file's own tags replace it before it is filed.
 
-When `download.enabled` is set (always the case for `mixcrate web`), yt-dlp fills in the audio
-those sources cannot serve themselves. Spotify and Deezer have no full-length file in these
+When `download.enabled` is set (always the case for `mixcrate web`), native provider acquisition
+fills in the audio those sources cannot serve themselves, with yt-dlp as an optional fallback.
+Spotify and Deezer have no full-length file in these
 metadata paths, and a metadata-only setlist row has no source URL, so their metadata is used as a
 query against the sources in `download.sources` (YouTube and SoundCloud by default) and a
 candidate is accepted only if it
@@ -48,10 +49,14 @@ the videos it lists: resolving every hit costs one player request per result, wh
 and the first thing YouTube's bot check refuses. One unavailable catalogue does not hide the other's
 hits. The combined ranking is then walked in order, so a blocked or deleted upload hands over to
 the next candidate instead of losing the track.
-SoundCloud prefers the uploader's own download and falls back to the public stream. One
-`Downloader` is shared by Spotify, SoundCloud, Deezer, YouTube and the metadata-only setlist
-fallback, so cookies, proxy and bitrate are configured once. Every provider answers `can_download`
-so a dry run reports `would_download` only when a file is genuinely reachable.
+SoundCloud prefers the uploader's own download, then reads the public progressive or HLS stream,
+assembling fragmented-MP4 init and media segments locally. YouTube uses only directly supplied
+audio URLs; signature-protected responses are left to the optional fallback and are never
+deciphered. One `Downloader` is shared by Spotify, SoundCloud, Deezer, YouTube and the
+metadata-only setlist fallback. It delegates first to providers attached to the same paced,
+retrying `Http` transport, then to yt-dlp if installed, so cookies, proxy and bitrate are
+configured once. Every provider answers `can_download` before a pull; individual recordings can
+still fail when private, removed, region-locked, rate-limited or unsupported.
 
 Crate folders are the places you already keep music, such as a downloads or record
 pool folder. Tracks with no audio yet are listed as `missing`.

@@ -74,7 +74,7 @@ class AnalysisOptions(Strict):
 
 
 class Download(Strict):
-    """Fetch audio with yt-dlp for sources that only host metadata."""
+    """Fetch audio natively where possible, with yt-dlp as an optional fallback."""
     enabled: bool = False
     cookies_file: Path | None = None
     cookies_from_browser: str | None = None

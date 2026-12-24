@@ -32,7 +32,7 @@ Needs Python 3.11+ and ffmpeg (`brew install ffmpeg` on a Mac, `sudo apt install
 git clone https://github.com/BryceOB13/mixcrate.git
 cd mixcrate
 python3 -m venv .venv && source .venv/bin/activate
-pip install ".[web,analysis,download]"
+pip install ".[web,analysis]"
 cp examples/config.yaml mixcrate.yaml
 mixcrate web --open
 ```
@@ -40,9 +40,9 @@ mixcrate web --open
 The page opens in your browser. Paste a link, press **Look up**, then **Download**. On a Mac you
 can start it the next time by double-clicking `MixCrate.command`.
 
-`web` adds the browser page. `download` adds yt-dlp for link acquisition; the browser enables it at
-startup. `analysis` adds librosa for beat and key detection; without it MixCrate uses its built-in
-analyzer.
+`web` adds the browser page. SoundCloud and directly exposed YouTube streams download natively;
+the optional `download` extra adds yt-dlp as a fallback for stream forms the native reader cannot
+handle. `analysis` adds librosa for beat and key detection; without it MixCrate uses its built-in analyzer.
 
 Music is saved to `~/Downloads/MixCrate`, and `~/Downloads` and `~/Desktop` are checked for songs
 you already have. Both are yours to change, in the page or in `mixcrate.yaml`.
@@ -82,8 +82,8 @@ track follows the one before it.
 | `.m3u`, `.m3u8` or `.pls` playlist on the web | Every audio link in it | Downloaded |
 | Direct link to an audio file | The file | Downloaded |
 | Spotify link | Tracks, albums, playlists and artist pages | Closest suitable YouTube or SoundCloud recording, or a folder match |
-| SoundCloud link | Tracks, sets and profiles | Uploader's file or yt-dlp stream, with cross-source fallback |
-| YouTube link | Videos, playlists and channels | Downloaded with yt-dlp, or matched to a folder |
+| SoundCloud link | Tracks, sets and profiles | Uploader's file or native public stream, with cross-source fallback |
+| YouTube link | Videos, playlists and channels | Native direct stream, optional yt-dlp fallback, or a folder match |
 | Deezer link | Tracks, albums, playlists and artist pages | Closest suitable YouTube or SoundCloud recording, or a folder match |
 | CSV, M3U, PLS or text setlist | Every row. Rows that are links are read like pasted ones | Downloaded or matched the same way |
 | A song name | The best search result | Downloaded or matched the same way |
@@ -242,13 +242,15 @@ crawl:
 
 ### Download the audio
 
-The browser enables yt-dlp acquisition at startup, so the quick-start installation is enough for
+The browser enables native acquisition at startup, so the quick-start installation is enough for
 **Look up** and **Download**. Terminal pulls keep downloading opt-in:
 
 ```bash
-pip install "mixcrate[download]"
 mixcrate pull track "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT" --download
 ```
+
+For YouTube responses that expose no direct audio URL, and other stream forms the native reader
+does not support, install the optional fallback with `pip install "mixcrate[download]"`.
 
 Spotify and Deezer provide track metadata rather than full-length audio files. Their tracks and
 metadata-only setlist rows are matched against YouTube and SoundCloud search results, and only a
@@ -256,9 +258,14 @@ candidate that clears `match_threshold` is downloaded, so a weak match fails lou
 the wrong song. `download.sources` controls which catalogues are searched and their order. Searching
 never opens the videos it lists. When one catalogue is unavailable, the other still answers; when
 the best match is blocked or taken down, the next candidate gets a turn before the track is
-reported missing. SoundCloud uses the uploader's own file when there is one and streams the track
-otherwise.
-Everything comes out as MP3 at `mp3_bitrate`, then goes through the normal tagging and analysis.
+reported missing. SoundCloud uses the uploader's own file when there is one; otherwise its public
+progressive and HLS streams are fetched natively. YouTube downloads native audio URLs when the
+public player supplies them, without deciphering protected signatures. Native and yt-dlp streams
+come out as MP3 at `mp3_bitrate`, then go through the normal tagging and analysis.
+
+Four tracks download concurrently within a link—the recommended balance of speed and rate-limit
+safety. Separate links queue one at a time. Longer tracks take longer to fetch, convert and analyze,
+so a large playlist is best left running rather than judged by a fixed per-song estimate.
 
 ```yaml
 download:
@@ -274,8 +281,9 @@ download:
 YouTube throttles anonymous requests from servers and asks for a sign-in. Point
 `cookies_from_browser` at the browser you are logged into YouTube with, or export a Netscape
 `cookies.txt` and set `cookies_file`; the same file is reused for ordinary HTTP fetches. When the
-block follows the server's address rather than the track, `proxy` is the way around it: send yt-dlp
-through an HTTP proxy and the same download goes through.
+block follows the server's address rather than the track, `proxy` is the way around it: native
+requests and yt-dlp both use the configured HTTP proxy. `cookies_from_browser` applies to yt-dlp;
+`cookies_file` is shared by native requests and the fallback.
 
 ### Track statuses
 

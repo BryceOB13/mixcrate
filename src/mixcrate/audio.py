@@ -73,8 +73,8 @@ def packet_hash(path: Path) -> str:
     return p.stdout.decode().strip().split("=")[-1]
 
 
-def to_mp3(src: Path, dest: Path) -> Path:
-    _run([tool("ffmpeg"), "-v", "error", "-y", "-i", _arg(src), "-map", "0:a:0", "-c:a", "libmp3lame", "-b:a", "320k",
+def to_mp3(src: Path, dest: Path, bitrate: str = "320k") -> Path:
+    _run([tool("ffmpeg"), "-v", "error", "-y", "-i", _arg(src), "-map", "0:a:0", "-c:a", "libmp3lame", "-b:a", bitrate,
           _arg(dest)], src)
     return dest
 
