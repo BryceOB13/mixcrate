@@ -131,7 +131,7 @@ _POSITION = re.compile(r"(?:(?:track\s*\d{1,3}|0\d)\s*[-\u2013\u2014]"
 _PIPE = re.compile(r"(?<!\s)(?:\s+\|\s*|\s*\|\s+)")
 # The dash between two years, as in 'Mix 2005 - 2008', is part of the title.
 _DASH = re.compile(r"(?<!\s)(?:(?<!(?:19|20)\d\d)\s+[-\u2013\u2014·]\s+"
-                   r"|\s+[-\u2013\u2014·]\s+(?!\s*(?:19|20)\d\d\b))")
+                   r"|\s+[-\u2013\u2014·]\s+(?!\s*(?:19|20)\d\d\b)|(?<=\S)-(?=\s+))")
 # 'Song - Original Mix': the right-hand side names a version of the song, so the left is the song.
 _VERSION = re.compile(r"(?:(?:original|extended|radio|club|dub|vip|album|single|instrumental|acoustic|live)"
                       r"\s+)+(?:mix|edit|version|remix)|(?:\d{4}\s+)?(?:digital\s+)?remaster(?:ed)?"
@@ -155,7 +155,8 @@ def _key(name: str) -> str:
 
 def _is_uploader(side: str, uploader: str) -> bool:
     """True when one side of a title names the uploader, alone or first in a list of artists."""
-    first = re.split(r"[,;&]|\b(?:x|feat\.?|ft\.?|vs\.?)(?!\w)", side, maxsplit=1, flags=re.I)[0]
+    first = re.split(r"[,;&]|\s*[\(\[]|\b(?:x|feat\.?|ft\.?|vs\.?)(?!\w)",
+                     side, maxsplit=1, flags=re.I)[0]
     key = _key(uploader)
     return bool(key) and key in (_key(side), _key(first))
 
@@ -200,7 +201,9 @@ def split_title(raw: str, fallback_artist: str) -> tuple[str, str]:
     if len(parts) == 2 and all(parts):
         left, right = parts[0].strip(), parts[1].strip()
         if _is_uploader(right, uploader) and not _is_uploader(left, uploader):  # 'Title - Artist'
-            return right, left + bar + extras
+            without_notes = _BRACKETED.sub("", right).strip()
+            artist = without_notes if _key(without_notes) == _key(uploader) else right
+            return artist, left + bar + extras
         if _is_uploader(left, uploader) or not _VERSION.fullmatch(right.strip("()[] ")):
             return left, right + bar + extras
     return uploader, clean

@@ -11,7 +11,7 @@ from .. import audio
 from ..config import Download
 from ..errors import AcquisitionUnavailable, AnalysisError, MissingDependency, ProviderError
 from ..http import Progress
-from ..matching import MAX_DURATION_DIFFERENCE, ranked
+from ..matching import MAX_DURATION_DIFFERENCE, clean_title, ranked
 from ..models import TrackIntent
 from .base import AUDIO_EXTS, split_title
 
@@ -218,9 +218,10 @@ class Downloader:
             raise self._explain(_clean(str(e)), url) from None
         return self._produced(dest, url)
 
-    def alternatives(self, intent: TrackIntent, avoid: frozenset[str] = frozenset()) -> list[TrackIntent]:
+    def alternatives(self, intent: TrackIntent, avoid: frozenset[str] = frozenset(),
+                     query: str | None = None) -> list[TrackIntent]:
         """Every recording on every configured source that matches this intent, best first."""
-        query = f"{intent.primary_artist} {intent.title}"
+        query = query or f"{intent.primary_artist} {intent.title}"
         hits: list[TrackIntent] = []
         failure: ProviderError | None = None
         for source in self.cfg.sources:
@@ -234,25 +235,45 @@ class Downloader:
                 return ranked(intent, [], self.threshold)
             raise ProviderError(f"Every candidate for {intent.label} was already tried.",
                                 failure.hint if failure else None)
-        return ranked(intent, usable, self.threshold)
+        candidates = ranked(intent, usable, self.threshold)
+        return sorted(candidates, key=lambda h: h.preview_only)  # a full stream beats a better-named preview
 
     def fetch(self, intent: TrackIntent, dest: Path, quality: str = "best",
               progress: Progress | None = None, avoid: frozenset[str] = frozenset()) -> Path:
         """Walk every match until a verified file appears, instead of giving up on the first refusal."""
         failures: list[tuple[TrackIntent, ProviderError]] = []
-        for hit in self.alternatives(intent, avoid):
+        tried = set(avoid)
+        missing: AcquisitionUnavailable | None = None
+        exhausted: ProviderError | None = None
+        queries = [f"{intent.primary_artist} {intent.title}",
+                   f"{clean_title(intent.title)} {intent.primary_artist} topic"]
+        for query in queries:
             try:
-                made = self.download(hit.source_url, dest, quality, progress)
-                self._verify_duration(intent, made)
-                return made
-            except AcquisitionUnavailable:
-                raise
-            except ProviderError as e:  # blocked, removed or wrong upload: the next one gets a turn
-                failures.append((hit, e))
-        tried = len(failures)
+                candidates = self.alternatives(intent, frozenset(tried), query)
+            except AcquisitionUnavailable as e:
+                missing = e
+                continue  # an artist's Topic uploads can hold the recording the ordinary results missed
+            except ProviderError as e:
+                exhausted = e
+                continue  # the follow-up query found no fresh candidate; keep the original failures
+            for hit in candidates:
+                tried |= {hit.platform_id, hit.source_url}
+                try:
+                    made = self.download(hit.source_url, dest, quality, progress)
+                    self._verify_duration(intent, made)
+                    return made
+                except AcquisitionUnavailable as e:
+                    if quality == "lossless":
+                        raise
+                    failures.append((hit, e))  # one preview does not rule out a full upload elsewhere
+                except ProviderError as e:  # blocked, removed or wrong upload: the next one gets a turn
+                    failures.append((hit, e))
+        if not failures and (missing or exhausted):
+            raise missing or exhausted
+        count = len(failures)
         details = " | ".join(f"{h.source_platform} '{h.title}': {e.message}" for h, e in failures[-3:])
         hint = next((e.hint for _, e in reversed(failures) if e.hint), None)
-        message = f"None of the {tried} candidates for {intent.label} could be fetched."
+        message = f"None of the {count} candidates for {intent.label} could be fetched."
         raise ProviderError(f"{message} {details}" if details else message, hint)
 
     def _verify_duration(self, intent: TrackIntent, path: Path) -> None:

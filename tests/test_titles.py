@@ -70,6 +70,15 @@ def test_a_title_that_puts_the_song_first_is_turned_round_on_the_artists_own_cha
     assert split_title(raw, uploader) == (artist, "Song Name")
 
 
+def test_upload_notes_after_the_artist_do_not_hide_a_reversed_title():
+    raw = "Project for a dream - Piero Piccioni (Original Score) [LoFilm Music]"
+    assert split_title(raw, "Piero Piccioni") == ("Piero Piccioni", "Project for a dream")
+
+
+def test_an_artist_dash_without_a_preceding_space_still_splits_the_title():
+    assert split_title("Leon Ware- Holiday", "Here Is Soul & Funk") == ("Leon Ware", "Holiday")
+
+
 @pytest.mark.parametrize("raw,uploader,artist,title", [
     ("Some Artist - Song Name", "Some Artist", "Some Artist", "Song Name"),
     ("Some Artist - Some Artist", "Some Artist", "Some Artist", "Some Artist"),
