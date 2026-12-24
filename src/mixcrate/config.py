@@ -70,6 +70,14 @@ class AnalysisOptions(Strict):
     max_bpm: float = 180
 
 
+class Crawl(Strict):
+    depth: int = Field(default=2, ge=0, le=10)
+    max_pages: int = Field(default=200, ge=1, le=5000)
+    same_host: bool = True
+    include: list[str] = Field(default_factory=list)
+    exclude: list[str] = Field(default_factory=list)
+
+
 class Config(Strict):
     library_path: Path = Path("library")
     crate_folders: list[Path] = Field(default_factory=list)
@@ -78,6 +86,7 @@ class Config(Strict):
     naming: Naming = Field(default_factory=Naming)
     network: Network = Field(default_factory=Network)
     analysis: AnalysisOptions = Field(default_factory=AnalysisOptions)
+    crawl: Crawl = Field(default_factory=Crawl)
     spotify: OAuthCredentials = Field(default_factory=OAuthCredentials)
     soundcloud: OAuthCredentials = Field(default_factory=OAuthCredentials)
     youtube: YouTubeCredentials = Field(default_factory=YouTubeCredentials)

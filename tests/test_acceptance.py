@@ -153,6 +153,9 @@ def test_3c_internet_archive(app, web, tmp_path):
 def test_3d_page_and_feed(app, web):
     web.add(r"label\.test/free", lambda r: httpx.Response(200, headers={"content-type": "text/html"}, text=(
         "<title>Free</title><a href='/a/X%20-%20Y.mp3'>x</a><a href='/about'>n</a>")))
+    # A page URL is crawled, so the link to /about is fetched too.
+    web.add(r"label\.test/about", lambda r: httpx.Response(200, headers={"content-type": "text/html"},
+                                                            text="<title>About</title>"))
     r = app.registry.resolve("https://label.test/free")
     assert [i.label for i in r.intents] == ["X - Y"]
     web.add(r"label\.test/rss", lambda r: httpx.Response(200, headers={"content-type": "application/rss+xml"}, text=(

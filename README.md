@@ -106,6 +106,29 @@ Every command takes `--json`.
 Run the same `pull` again. New tracks are added and existing ones skipped, and tracks no longer in
 the playlist are reported. Add `--prune` to delete those from the library.
 
+### Crawl a site
+
+Point MixCrate at any page and it follows the links, collecting every audio file it finds.
+
+```bash
+mixcrate crawl "https://example.com/music" --depth 3 --max-pages 500 \
+  --include "\.mp3$|\.flac$" --dry-run
+```
+
+`pull playlist <page-url>` crawls the same way, using the `crawl` config defaults. Pages are
+followed breadth-first, same host only unless you pass `--any-host`, and feeds found along the
+way contribute their enclosures. Hosts handled by their own providers, such as YouTube and
+Spotify, are skipped. Every setting can live in the config file:
+
+```yaml
+crawl:
+  depth: 2         # link hops to follow from the page you pass
+  max_pages: 200   # pages to fetch at most
+  same_host: true  # stay on the seed host and its subdomains
+  include: []      # regexes a link must match, e.g. ['\.mp3$']
+  exclude: []      # regexes that skip a link
+```
+
 ### Track statuses
 
 | Status | Meaning |

@@ -29,7 +29,7 @@ class App:
         self.http = Http(cfg.network, transport)
         self.registry = Registry([
             SpotifyProvider(self.http, cfg.spotify), SoundCloudProvider(self.http, cfg.soundcloud),
-            YouTubeProvider(self.http, cfg.youtube), InternetArchiveProvider(self.http), DirectProvider(self.http)])
+            YouTubeProvider(self.http, cfg.youtube), InternetArchiveProvider(self.http), DirectProvider(self.http, cfg.crawl)])
         self.organizer = LibraryOrganizer(cfg)
         self.analyzer = Analyzer(cfg.analysis, tag_model)
         self.pipeline = Pipeline(cfg, self.store, self.http, self.registry, self.organizer,
