@@ -10,8 +10,8 @@ import pytest
 from mixcrate.config import Download, Network, OAuthCredentials
 from mixcrate.errors import AcquisitionUnavailable, MissingDependency, ProviderError
 from mixcrate.http import Http
-from mixcrate.models import TrackIntent
-from mixcrate.providers import SoundCloudProvider, SpotifyProvider, YouTubeProvider
+from mixcrate.models import Resolved, TrackIntent
+from mixcrate.providers import DeezerProvider, SoundCloudProvider, SpotifyProvider, YouTubeProvider
 from mixcrate.providers.ytdlp import Downloader
 
 SC_TRACK = "https://soundcloud.com/forss/flickermood"
@@ -56,6 +56,10 @@ def soundcloud(downloader=None, handler=None) -> SoundCloudProvider:
 
 def spotify(downloader=None) -> SpotifyProvider:
     return SpotifyProvider(http_for(Network()), OAuthCredentials(client_id="i", client_secret="s"), downloader)
+
+
+def deezer(downloader=None) -> DeezerProvider:
+    return DeezerProvider(http_for(Network()), downloader)
 
 
 def yt_intent(**over) -> TrackIntent:
@@ -256,6 +260,26 @@ def test_spotify_without_the_extra_stays_metadata_only(tmp_path):
     assert "mixcrate[download]" in str(e.value)
 
 
+def test_deezer_downloads_a_matching_recording_from_another_source(tmp_path):
+    want = TrackIntent(source_platform="deezer", platform_id="d1", title="Night Drive",
+                       primary_artist="Artist One", all_artists=["Artist One"], duration=240)
+    fake = FakeYtDlp([yt_intent(title="Artist One - Night Drive", duration=241)])
+    p = deezer(fake)
+    assert p.can_download(want)
+    assert p.download(want, tmp_path / "track").name == "track.mp3"
+    assert fake.downloads == [("https://www.youtube.com/watch?v=abc", "best")]
+
+
+def test_deezer_without_the_extra_stays_metadata_only(tmp_path):
+    p = deezer()
+    want = TrackIntent(source_platform="deezer", platform_id="d1", title="Night Drive",
+                       primary_artist="Artist One", all_artists=["Artist One"])
+    assert not p.can_download(want)
+    with pytest.raises(AcquisitionUnavailable) as e:
+        p.download(want, tmp_path / "track")
+    assert "mixcrate[download]" in str(e.value)
+
+
 def test_options_ask_for_mp3_and_carry_the_credentials(tmp_path):
     cfg = Download(enabled=True, cookies_file=Path("/tmp/cookies.txt"), proxy="http://proxy.test:8080",
                    mp3_bitrate="256k")
@@ -323,3 +347,33 @@ def test_the_config_switches_the_downloader_on(cfg, web):
         assert a.downloader.threshold == cfg.match_threshold
     finally:
         a.close()
+
+
+def test_metadata_only_setlist_rows_can_be_downloaded(cfg, web):
+    from mixcrate.app import App
+
+    a = App(cfg, transport=httpx.MockTransport(web), download=True)
+    try:
+        row = TrackIntent(source_platform="setlist", title="Otherwise Unknown Recording",
+                          primary_artist="Otherwise Unknown Artist", all_artists=["Otherwise Unknown Artist"])
+        source = Resolved(kind="setlist", key="setlist:test", title="Test", intents=[row])
+        assert a.registry.for_intent(row).can_download(row)
+        assert a.pipeline.pull(source, dry_run=True).counts == {"would_download": 1}
+    finally:
+        a.close()
+
+
+def test_browser_startup_enables_downloading(cfg, monkeypatch):
+    import uvicorn
+    from typer.testing import CliRunner
+
+    from mixcrate.cli import cli
+
+    seen = []
+    monkeypatch.setattr("mixcrate.cli.load_config", lambda path: cfg)
+    monkeypatch.setattr("mixcrate.cli.App", lambda config, download=None: seen.append((config, download)) or object())
+    monkeypatch.setattr("mixcrate.web.create_app", lambda app, config_file: object())
+    monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: None)
+    result = CliRunner().invoke(cli, ["web"], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert seen == [(cfg, True)]

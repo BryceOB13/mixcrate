@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import sys
+import webbrowser
+from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Optional
@@ -11,8 +14,9 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
+from . import desktop
 from .app import App
-from .config import Crawl, find_config, load_config
+from .config import SEARCH_PATHS, Crawl, find_config, load_config
 from .errors import MissingDependency, MixCrateError
 from .models import Event, LibraryTrack
 from .pipeline import Report
@@ -77,9 +81,6 @@ def finish(reports: list[Report], as_json: bool) -> None:
                 out.print(f"  [yellow]{note}[/] {escape(label)}")
             for w in r.warnings:
                 out.print(f"  [yellow]{escape(w)}[/]")
-            for x in r.results:
-                if x.status == "missing" and x.purchase_url:
-                    out.print(f"  {escape(x.label)}: {escape(x.purchase_url)}")
             if r.playlist:
                 out.print(f"  Playlist: {escape(r.playlist)}")
     if any(x.status == "failed" for r in reports for x in r.results):
@@ -90,18 +91,38 @@ def _pull(ref: str, dry_run: bool, prune: bool, as_json: bool, kinds: set[str], 
     with app(download) as a:
         resolved = a.registry.resolve(ref)
         if resolved.kind not in kinds:
-            raise MixCrateError(f"That link is a {resolved.kind}, not a {min(kinds)}.",
-                                f"Try: mixcrate pull {'artist' if resolved.kind in ARTIST else resolved.kind} <url>")
+            raise wrong_kind(resolved.kind, kinds, ref)
         finish([a.pipeline.pull(resolved, dry_run, prune, listener(as_json), a.artist_tags())], as_json)
 
 
 ARTIST = {"artist", "user", "tracks"}
+# The pull command that takes each kind of link, and a plain name for the kinds that are not a command.
+COMMANDS = {"playlist": "playlist", "likes": "playlist", "reposts": "playlist", "setlist": "playlist",
+            "album": "album", "track": "track", "search": "track",
+            "artist": "artist", "user": "artist", "tracks": "artist"}
+NAMES = {"likes": "list of likes", "reposts": "list of reposts", "user": "artist", "tracks": "artist",
+         "search": "search for a track"}
+
+
+def _a(noun: str) -> str:
+    return f"{'an' if noun[:1] in 'aeiou' else 'a'} {noun}"
+
+
+def wrong_kind(kind: str, kinds: set[str], ref: str) -> MixCrateError:
+    """Says what was passed, what the command takes, and the pull command that takes it."""
+    # The command's own kind comes first: it is the one most of the kinds it takes belong to.
+    count = Counter(COMMANDS.get(k, k) for k in kinds)
+    takes = " or ".join(_a(c) for c in sorted(count, key=lambda c: (-count[c], c)))
+    what = "That" if kind in ("setlist", "search") else "That link"  # a file or typed words, not a link
+    command = COMMANDS.get(kind)
+    return MixCrateError(f"{what} is {_a(NAMES.get(kind, kind))}, not {takes}.",
+                         f'Try: mixcrate pull {command} "{ref}"' if command else None)
 
 
 @pull.command("playlist")
 def pull_playlist(url: str, dry_run: Dry = False, prune: Prune = False, as_json: Json = False,
                   download: Fetch = False):
-    """Playlist, likes or reposts URL, web page or feed of audio files, or a CSV/M3U setlist.
+    """Playlist, likes or reposts URL, web page or feed of audio files, or a CSV, M3U, PLS or text setlist.
 
     A web page is crawled using the `crawl` config defaults.
     """
@@ -128,12 +149,19 @@ def pull_artist(url: str, dry_run: Dry = False, prune: Prune = False, as_json: J
     _pull(url, dry_run, prune, as_json, ARTIST, download)
 
 
+def _or_config(field: str) -> str:
+    """What the help shows as the default of a crawl option: the built-in value, or the one in the config."""
+    return f"{getattr(Crawl(), field)}, or crawl.{field} in the config"
+
+
 @cli.command()
 def crawl(url: str,
-          depth: Annotated[int, typer.Option("--depth", "-d", min=0, max=10,
-                                            help="How many link hops to follow.")] = 2,
-          max_pages: Annotated[int, typer.Option("--max-pages", min=1, max=5000,
-                                                 help="Maximum pages to fetch.")] = 200,
+          depth: Annotated[Optional[int], typer.Option("--depth", "-d", min=0, max=10,
+                                                      show_default=_or_config("depth"),
+                                                      help="How many link hops to follow.")] = None,
+          max_pages: Annotated[Optional[int], typer.Option("--max-pages", min=1, max=5000,
+                                                           show_default=_or_config("max_pages"),
+                                                           help="Maximum pages to fetch.")] = None,
           any_host: Annotated[bool, typer.Option("--any-host",
                                                  help="Follow links to other hosts too.")] = False,
           include: Annotated[Optional[list[str]], typer.Option("--include", "-i",
@@ -141,10 +169,16 @@ def crawl(url: str,
           exclude: Annotated[Optional[list[str]], typer.Option("--exclude", "-x",
                                                                help="Skip URLs matching this regex.")] = None,
           dry_run: Dry = False, as_json: Json = False):
-    """Crawl a page recursively and pull every audio file it links to."""
+    """Crawl a page recursively and pull every audio file it links to.
+
+    An option that is left out takes its value from the crawl block of the config.
+    """
     with app() as a:
-        settings = Crawl(depth=depth, max_pages=max_pages, same_host=not any_host,
-                         include=include or [], exclude=exclude or [])
+        base = a.cfg.crawl
+        settings = Crawl(depth=base.depth if depth is None else depth,
+                         max_pages=base.max_pages if max_pages is None else max_pages,
+                         same_host=base.same_host and not any_host,
+                         include=include or base.include, exclude=exclude or base.exclude)
         resolved = DirectProvider(a.http, settings).resolve(url)
         finish([a.pipeline.pull(resolved, dry_run, False, listener(as_json), a.artist_tags())], as_json)
 
@@ -288,17 +322,32 @@ def config_validate(as_json: Json = False):
 
 
 @cli.command()
-def web(host: str = "127.0.0.1", port: int = 8765):
+def web(host: str = "127.0.0.1", port: int = 8765,
+        open_browser: Annotated[bool, typer.Option("--open", help="Open the browser, on the next free port if "
+                                                                  "this one is taken.")] = False):
     """Open the web UI server."""
     try:
         import uvicorn
 
         from .web import create_app
     except ImportError as e:
-        raise MissingDependency("The web UI packages are not installed.", 'pip install "mixcrate[web]"') from e
-    a = App(load_config(state["config"]))
+        raise MissingDependency("The web UI packages are not installed.", 'pip install ".[web]" in the project folder') from e
+    if open_browser:
+        port, running = desktop.find_port(port)
+        if running:
+            out.print("MixCrate is already running.")
+            webbrowser.open(f"http://127.0.0.1:{port}")
+            return
+        desktop.open_when_ready(port)
+    cfg = load_config(state["config"])
+    config_file = find_config(state["config"]) or SEARCH_PATHS[-1].expanduser()
+    try:
+        a = App(cfg, download=True)
+    except (OSError, sqlite3.Error) as e:
+        raise MixCrateError(f"MixCrate cannot save to {cfg.library}.",
+                            f"Connect that drive, or change library_path in {config_file}") from e
     out.print(f"MixCrate is running at http://{'127.0.0.1' if host == '0.0.0.0' else host}:{port}")
-    uvicorn.run(create_app(a), host=host, port=port, log_level="warning")
+    uvicorn.run(create_app(a, config_file.resolve()), host=host, port=port, log_level="warning")
 
 
 def main() -> None:

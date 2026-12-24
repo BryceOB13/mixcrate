@@ -1,11 +1,12 @@
-"""Spotify metadata: the Web API when an app is registered, the public embed pages otherwise."""
+"""Spotify metadata: the Web API when an app is registered, the public pages otherwise."""
 from __future__ import annotations
 
 import re
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from ..config import OAuthCredentials
 from ..errors import AcquisitionUnavailable, ConfigError, ProviderError, UnsupportedURL
@@ -19,13 +20,25 @@ API = "https://api.spotify.com/v1"
 # Any public track seeds an anonymous session; Spotify hands one to every embed page.
 BOOTSTRAP = "https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT"
 EMBED = "https://open.spotify.com/embed/{kind}/{sid}"
-PLAYLIST_PAGE = 50
+# The item's ordinary page adds what its embed leaves out: sizes, dates, disc numbers, an artist's releases.
+PAGE = "https://open.spotify.com/{kind}/{sid}"
+PLAYLIST_ROWS = 100  # the most tracks an embed lists for a playlist
 ARTIST_TOP = 10
+ARTIST_RELEASES = 40  # one request each, so an artist link stays bounded
+RELEASE_TYPES = {"ALBUM": "album", "SINGLE": "single", "EP": "ep", "COMPILATION": "compilation"}
+WEB = r"https?://open\.spotify\.com/(?:intl-[\w-]+/)?"
+SHARE_URL = r"https?://spotify(?:\.app)?\.link/"
+PODCAST_URL = rf"(?:{WEB}(?:embed/)?|spotify:)(?P<kind>episode|show)[/:]"
+ITEM_LINK = rf"{WEB}(?:track|album|playlist|artist|episode|show)/[A-Za-z0-9]{{10,}}"
+# What reading a payload raises when it is in a shape not seen before, and how a warning words that.
+NEW_SHAPE = (AttributeError, LookupError, TypeError, ValueError)
+ODD = "its contents were not in the expected form"
 
 
 class SpotifyProvider(Extractor):
     name: ClassVar[str] = "spotify"
-    _VALID_URL = (r"(?:https?://open\.spotify\.com/(?:intl-[\w-]+/)?(?:embed/)?|spotify:)"
+    # Older playlist links name a user first: /user/NAME/playlist/ID and spotify:user:NAME:playlist:ID.
+    _VALID_URL = (rf"(?:{WEB}(?:embed/)?(?:user/[^/?#]+/)?|spotify:(?:user:[^:]+:)?)"
                   r"(?P<kind>track|album|playlist|artist)[/:](?P<id>[A-Za-z0-9]{10,})")
 
     def __init__(self, http: Http, creds: OAuthCredentials, downloader: Downloader | None = None):
@@ -131,7 +144,37 @@ class SpotifyProvider(Extractor):
             out += [self._intent(t, album) for t in full if t]
         return album, [t.model_copy(update={"order": n}) for n, t in enumerate(out, 1)]
 
+    @classmethod
+    def suitable(cls, url: str) -> bool:
+        # Share links and podcast links are answered here, so they never reach the page crawler.
+        return any(re.match(pattern, url) for pattern in (cls._VALID_URL, SHARE_URL, PODCAST_URL))
+
+    def _shared(self, url: str) -> str:
+        """Where a spotify.link share link points: one request, then its final address or its landing page."""
+        hint = "Open it in a browser and paste the open.spotify.com address it lands on."
+        try:
+            r = self.http.get(url)
+        except ProviderError as e:
+            raise ProviderError(f"That Spotify share link could not be opened ({e.message.rstrip('.')}).",
+                                hint) from e
+        landed = str(r.url)
+        if not re.match(SHARE_URL, landed) and self.suitable(landed):
+            return landed
+        # Not sent on to Spotify, so this is a landing page, and its first link to an item or a podcast
+        # is the one shared.
+        if not re.match(WEB, landed) and (m := re.search(ITEM_LINK, r.text)):
+            return m[0]
+        raise UnsupportedURL("That Spotify share link did not lead to a track, album, playlist or artist.",
+                             hint)
+
     def _real_extract(self, url: str) -> Resolved:
+        if re.match(SHARE_URL, url):
+            url = self._shared(url)
+        if m := re.match(PODCAST_URL, url):
+            what = "a podcast episode" if m["kind"] == "episode" else "a podcast"
+            raise UnsupportedURL(f"That link is {what} on Spotify. Spotify links are read as tracks, albums, "
+                                 "playlists or artists.",
+                                 "Paste the podcast's feed address to read its episodes.")
         m = re.match(self._VALID_URL, url)
         if not m:
             raise UnsupportedURL(f"Not a Spotify track, album, playlist or artist link: {url}")
@@ -164,26 +207,131 @@ class SpotifyProvider(Extractor):
                         intents.append(t.model_copy(update={"order": len(intents) + 1}))
         return Resolved(kind=kind, key=f"spotify:{kind}:{sid}", title=title, url=canonical, intents=intents)
 
-    def _public(self, kind: str, sid: str) -> Resolved:
-        """No app registered, so read the embed page Spotify renders for everyone."""
+    def _embed(self, kind: str, sid: str) -> dict:
+        """The item as the embed page Spotify renders for everyone describes it."""
         entity, _ = public.spotify_embed(self.http.get(EMBED.format(kind=kind, sid=sid)).text)
         if (entity.get("id") or sid) != sid:
             raise ProviderError(f"Spotify's embed page for {sid} describes a different item.",
                                 "Check the link.")
+        return entity
+
+    def _page(self, kind: str, sid: str, read: Callable[[str, str], Any]) -> tuple[Any, str]:
+        """(what the item's own page adds to its embed, why it could not be fetched). Never fatal."""
+        try:
+            return read(self.http.get(PAGE.format(kind=kind, sid=sid)).text, f"spotify:{kind}:{sid}"), ""
+        except ProviderError as e:
+            return None, e.message.rstrip(".")
+        except NEW_SHAPE:
+            return None, ODD
+
+    def _rows(self, entity: dict, album: bool) -> list[TrackIntent]:
+        return [self._embed_intent(t, entity, n, album=album)
+                for n, t in enumerate(entity.get("trackList") or [], 1)
+                if str(t.get("uri") or "").startswith("spotify:track:")]
+
+    def _public(self, kind: str, sid: str) -> Resolved:
+        """No app registered, so read the pages Spotify renders for everyone. Only the embed is required."""
+        entity = self._embed(kind, sid)
+        name = entity.get("name") or sid
+        warnings: list[str] = []
+        short = False
         if kind == "track":
             intents = [self._embed_intent(entity, entity, 1, album=False)]
+        elif kind == "album":
+            intents = self._public_album(sid, entity, name, warnings)
+        elif kind == "playlist":
+            intents, short = self._public_playlist(sid, entity, name, warnings)
         else:
-            intents = [self._embed_intent(t, entity, n, album=kind == "album")
-                       for n, t in enumerate(entity.get("trackList") or [], 1)
-                       if str(t.get("uri") or "").startswith("spotify:track:")]
-        warnings = []
-        if kind == "playlist" and len(intents) >= PLAYLIST_PAGE:
-            warnings.append(f"{entity.get('name')} lists {len(intents)} tracks, which is all Spotify's "
-                            "public page shows; tracks past that need a registered app.")
-        if kind == "artist":
-            warnings.append(f"Spotify's public page lists the top {ARTIST_TOP} tracks of {entity.get('name')}.")
-        return Resolved(kind=kind, key=f"spotify:{kind}:{sid}", title=entity.get("name") or sid,
-                        url=f"https://open.spotify.com/{kind}/{sid}", intents=intents, warnings=warnings)
+            intents = self._public_artist(sid, entity, name, warnings)
+        return Resolved(kind=kind, key=f"spotify:{kind}:{sid}", title=name,
+                        url=f"https://open.spotify.com/{kind}/{sid}", intents=intents, warnings=warnings,
+                        partial=short or kind == "artist")  # an artist page shows only some releases
+
+    def _public_album(self, sid: str, entity: dict, name: str, warnings: list[str]) -> list[TrackIntent]:
+        details, why = self._page("album", sid, public.spotify_album)
+        if not details or not any(details.values()):
+            details = {}
+            warnings.append(f"{name}: Spotify's album page could not be read "
+                            f"({why or 'it carried no album details'}), so its tracks have no release date "
+                            "and are numbered in running order on one disc.")
+        return self._album_rows(entity, details, name, warnings)
+
+    def _album_rows(self, entity: dict, details: dict, name: str, warnings: list[str]) -> list[TrackIntent]:
+        """Album rows with the date, type and numbers found for them. A row with no number counts on."""
+        rows, numbers = self._rows(entity, album=True), details.get("numbers")
+        # What was not found stays as the embed has it.
+        given: dict[str, Any] = {"release_date": details["date"]} if details.get("date") else {}
+        if kind := RELEASE_TYPES.get(details.get("type")):
+            # Spotify lists some longer releases as singles, so the EP cutoff used with an app applies too.
+            given["release_type"] = self._release_type({"album_type": kind, "total_tracks": len(rows)})
+        known, disc, track = 0, 1, 0
+        out: list[TrackIntent] = []
+        for i in rows:
+            if at := (numbers or {}).get(f"spotify:track:{i.platform_id}"):
+                (disc, track), known = at, known + 1
+            else:
+                track += 1
+            out.append(i.model_copy(update=given | {"disc_number": disc, "track_number": track}))
+        if numbers is not None and known < len(out):
+            warnings.append(f"{name}: Spotify's album page gave disc and track numbers for {known} of "
+                            f"{len(out)} tracks; the other {len(out) - known} are numbered in running order, "
+                            "with no further disc breaks.")
+        return out
+
+    def _public_playlist(self, sid: str, entity: dict, name: str,
+                         warnings: list[str]) -> tuple[list[TrackIntent], bool]:
+        """The playlist's tracks, and whether it holds, or may hold, more of them."""
+        intents, listed = self._rows(entity, album=False), len(entity.get("trackList") or [])
+        page, why = self._page("playlist", sid, public.spotify_playlist)
+        total = (page or {}).get("total")
+        if total is None:
+            more = (f"; the public page lists at most {PLAYLIST_ROWS}, so there may be more"
+                    if listed >= PLAYLIST_ROWS else "")
+            warnings.append(f"{name}: read {len(intents)} tracks. The playlist's size could not be checked "
+                            f"({why or 'its page carried no track count'}){more}.")
+        elif total > listed:
+            warnings.append(f"{name}: read {len(intents)} of {total} tracks, which is all Spotify's public "
+                            "page lists; the rest need a registered app.")
+        # The first rows of the playlist page carry each track's own cover.
+        covers = (page or {}).get("covers") or {}
+        short = listed >= PLAYLIST_ROWS if total is None else total > listed
+        return [i.model_copy(update={"artwork_url": covers.get(f"spotify:track:{i.platform_id}")})
+                for i in intents], short
+
+    def _public_artist(self, sid: str, entity: dict, name: str, warnings: list[str]) -> list[TrackIntent]:
+        """Every release the artist's page lists, each read like an album link. A failed read ends it."""
+        releases, why = self._page("artist", sid, public.spotify_releases)
+        releases, read = releases or [], 0
+        found: dict[str, TrackIntent] = {}
+        heard: dict[tuple, list[float]] = {}
+        for release in releases[:ARTIST_RELEASES]:
+            try:
+                rows = self._album_rows(self._embed("album", release["id"]), release, name, warnings)
+            except (ProviderError, *NEW_SHAPE) as e:
+                reason = e.message.rstrip(".") if isinstance(e, ProviderError) else ODD
+                why = f"reading stopped at {release['name'] or release['id']}: {reason}"
+                break
+            for t in rows:
+                # One recording on a single and on its album has two track ids, so names and length decide.
+                name_of = (t.title.casefold(), tuple(a.casefold() for a in t.all_artists))
+                lengths = heard.setdefault(name_of, [])
+                if t.platform_id in found or any(abs((t.duration or 0) - d) <= 2 for d in lengths):
+                    continue
+                found[t.platform_id] = t
+                lengths.append(t.duration or 0)
+            read += 1
+        if not found:
+            why = why or ("its releases listed no tracks" if releases else "it listed none")
+            warnings.append(f"{name}: no releases could be read from Spotify's artist page ({why}), so only "
+                            f"the top {ARTIST_TOP} tracks from the public page are listed.")
+            return self._rows(entity, album=False)
+        if not why and len(releases) > ARTIST_RELEASES:
+            why = f"the read stops at {ARTIST_RELEASES} releases"
+        warnings.append(f"{name}: read {read} of the {len(releases)} release{'' if len(releases) == 1 else 's'} shown on Spotify's public "
+                        f"artist page, {len(found)} track{'' if len(found) == 1 else 's'}{'; ' + why if why else ''}. The page shows the "
+                        "first few releases of each kind. Each is read as one disc and dated to the year; "
+                        "a registered app reads every album and single in full.")
+        return [t.model_copy(update={"order": n}) for n, t in enumerate(found.values(), 1)]
 
     def _embed_intent(self, rec: dict, entity: dict, order: int, album: bool) -> TrackIntent:
         """One trackList entry, or the entity itself for a single track."""
@@ -192,7 +340,8 @@ class SpotifyProvider(Extractor):
         if rec.get("artists"):
             artists = [a["name"] for a in rec["artists"] if a.get("name")] or ["Unknown Artist"]
         else:
-            artists = [a.strip() for a in re.split(r",\s*", rec.get("subtitle") or "") if a.strip()]
+            # Spotify joins artists with a comma and a non-breaking space. A plain comma is part of a name.
+            artists = [a.strip() for a in (rec.get("subtitle") or "").split(",\u00a0") if a.strip()]
             artists = artists or ["Unknown Artist"]
         released = (entity.get("releaseDate") or {}).get("isoString") or ""
         return TrackIntent(
@@ -205,8 +354,9 @@ class SpotifyProvider(Extractor):
             release_type="album" if album else "single",
             release_date=released[:10] or None,
             track_number=order if album else None, disc_number=1 if album else None,
-            duration=(rec.get("duration") or 0) / 1000 or None,
-            explicit=rec.get("isExplicit"), artwork_url=public.spotify_artwork(entity), order=order,
+            duration=(rec.get("duration") or 0) / 1000 or None, explicit=rec.get("isExplicit"), order=order,
+            # A playlist cover or an artist photo is not the cover of the tracks listed with it.
+            artwork_url=public.spotify_artwork(entity) if album or rec is entity else None,
         )
 
     def search(self, query: str, limit: int = 10) -> list[TrackIntent]:

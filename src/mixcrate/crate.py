@@ -12,6 +12,10 @@ from .store import Store
 from .tagging import read_tags
 
 
+CODE = {"node_modules", "site-packages", "__pycache__", "venv"}  # huge, and never hold a music collection
+IN_CLOUD = 0x40000000  # macOS SF_DATALESS: opening the file would download it
+
+
 @dataclass
 class CrateFile:
     path: Path
@@ -31,7 +35,7 @@ def intent_from_file(path: Path, tags: dict) -> TrackIntent:
 
 def audio_files(root: Path):
     for folder, dirs, names in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in CODE)
         for n in sorted(names):
             if not n.startswith(".") and n.rsplit(".", 1)[-1].lower() in AUDIO_EXTS:
                 yield Path(folder) / n
@@ -41,18 +45,24 @@ class Crate:
     def __init__(self, folders: list[Path], store: Store, library: Path):
         self.folders, self.store, self.library = folders, store, library
 
-    def scan(self) -> list[CrateFile]:
-        out = []
+    def scan(self, include_library: bool = False) -> list[CrateFile]:
+        """include_library also returns files that sit in the library folder but were not added by MixCrate."""
+        out, seen = [], {t.path for t in self.store.tracks()} if include_library else set()
         for root in self.folders:
             root = root.expanduser().resolve()
             if not root.is_dir():
-                raise ConfigError(f"Crate folder not found: {root}", "Fix crate_folders in your config.")
+                raise ConfigError(f"Crate folder not found: {root}", "Put it back, or stop checking it.")
             for p in audio_files(root):
-                if p.is_relative_to(self.library):
+                if str(p) in seen or (not include_library and p.is_relative_to(self.library)):
                     continue
-                st = p.stat()
+                seen.add(str(p))  # folders can overlap
+                try:
+                    st = p.stat()
+                except OSError:  # a broken link, or a file removed since the folder was listed
+                    continue
                 stamp = f"{st.st_mtime_ns}:{st.st_size}"
-                tags = self.store.crate_get(str(p), stamp)
+                # A file kept only in iCloud is known by its name, so that looking does not download it.
+                tags = {} if getattr(st, "st_flags", 0) & IN_CLOUD else self.store.crate_get(str(p), stamp)
                 if tags is None:
                     tags = read_tags(p)
                     self.store.crate_put(str(p), stamp, tags)

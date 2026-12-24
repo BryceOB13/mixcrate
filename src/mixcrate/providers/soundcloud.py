@@ -4,12 +4,13 @@ from __future__ import annotations
 import re
 import threading
 import time
+from itertools import islice
 from pathlib import Path
 from typing import ClassVar
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from ..config import OAuthCredentials
-from ..errors import AcquisitionUnavailable, ConfigError, ProviderError
+from ..errors import AcquisitionUnavailable, ConfigError, ProviderError, UnsupportedURL
 from ..http import Http
 from ..models import Resolved, TrackIntent
 from . import public
@@ -20,16 +21,43 @@ API = "https://api.soundcloud.com"
 # The catalogue the web player itself reads. Its pages hand out a client id for it.
 V2 = "https://api-v2.soundcloud.com"
 HOME = "https://soundcloud.com/"
-SECTIONS = {"likes": "likes/tracks", "reposts": "reposts/tracks", "tracks": "tracks"}
+SHORT_HOST = "on.soundcloud.com"  # share links, each one redirect away from the page it stands for
+SHORT_HINT = "Check the link, or open it in a browser and paste the soundcloud.com link it lands on."
+# Profile tabs by the name their link uses. The app API keeps albums and other playlists in one list.
+SECTIONS = {"likes": "likes/tracks", "reposts": "reposts/tracks", "tracks": "tracks",
+            "albums": "playlists", "sets": "playlists"}
 PUBLIC_SECTIONS = {"likes": "users/{user}/likes", "reposts": "stream/users/{user}/reposts",
-                   "tracks": "users/{user}/tracks"}
+                   "tracks": "users/{user}/tracks", "albums": "users/{user}/albums",
+                   "sets": "users/{user}/playlists_without_albums",
+                   "popular-tracks": "users/{user}/toptracks"}
+TAB_TITLES = {"sets": "playlists", "popular-tracks": "popular tracks"}
+SET_TABS = {"albums", "sets"}  # these list whole sets, and the tracks are read out of each one
+NO_TRACK_TABS = {"following", "followers", "comments"}
+BATCH = 50  # track ids per request; the web API was seen to answer this many at once
+RETRIED = 10  # tracks a batch passed over that are still worth one request each
+PREVIEW = 31_000  # milliseconds; a preview-only track streams its first 30 seconds
+NAMED = 10  # sets a warning names before it only counts the rest
 APP_HINT = ("Register an app at https://soundcloud.com/you/apps and set MIXCRATE_SOUNDCLOUD_CLIENT_ID and "
             "MIXCRATE_SOUNDCLOUD_CLIENT_SECRET.")
 
 
+class _BadRequest(ProviderError):
+    """HTTP 400: the API turned down a parameter of the request, not the item it asked for."""
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def _sized(playlist: dict) -> str:
+    """A playlist's title, with its track count when it gives one."""
+    size = f" ({_count(playlist['track_count'], 'track')})" if playlist.get("track_count") else ""
+    return f"{playlist.get('title') or 'untitled'}{size}"
+
+
 class SoundCloudProvider(Extractor):
     name: ClassVar[str] = "soundcloud"
-    _VALID_URL = (r"https?://(?:www\.|m\.)?soundcloud\.com/(?P<id>[\w-]+)"
+    _VALID_URL = (r"https?://(?:www\.|m\.|on\.)?soundcloud\.com/(?P<id>[\w-]+)"
                   r"(?:/(?P<rest>[\w/-]+))?/?(?:[?#].*)?$")
 
     def __init__(self, http: Http, creds: OAuthCredentials, downloader: Downloader | None = None):
@@ -95,16 +123,24 @@ class SoundCloudProvider(Extractor):
             raise ProviderError("SoundCloud has no such item, or it is private.",
                                 "Check the link; private tracks need MIXCRATE_SOUNDCLOUD_ACCESS_TOKEN.")
         if r.is_error:
-            raise ProviderError(f"SoundCloud returned HTTP {r.status_code} for {urlsplit(url).path}.")
+            error = _BadRequest if r.status_code == 400 else ProviderError
+            raise error(f"SoundCloud returned HTTP {r.status_code} for {urlsplit(url).path}.")
         try:
             return r.json()
         except ValueError as e:
             raise ProviderError("SoundCloud returned something other than JSON.") from e
 
-    def _pages(self, path: str):
-        page = self._api(path, limit=200, linked_partitioning="true") if path.startswith("/") else self._api(path)
+    def _pages(self, path: str, stopped: list[str] | None = None):
+        """The rows of a list, page by page. With `stopped`, a later page that fails ends the list there and
+        the reason is noted; the rows already read are kept."""
+        try:  # a full first page; each `next_href` after it is followed as given
+            page = self._api(path, limit=200, linked_partitioning="true")
+        except _BadRequest:  # this list turned the page size down, so it is read at its own, still in pages
+            page = self._api(path, linked_partitioning="true")
         seen = set()
         while page:
+            if not isinstance(page, dict):
+                raise ProviderError("SoundCloud returned a list in a form that could not be read.")
             yield from page.get("collection") or page.get("tracks") or []
             href = page.get("next_href")
             if not href:
@@ -112,19 +148,30 @@ class SoundCloudProvider(Extractor):
             if href in seen:
                 raise ProviderError("SoundCloud repeated a page link instead of advancing the collection.")
             seen.add(href)
-            page = self._api(href)
+            try:
+                page = self._api(href)
+            except ProviderError as e:
+                if stopped is None:
+                    raise
+                stopped.append(e.message.rstrip("."))
+                return
 
     @staticmethod
     def classify(url: str) -> tuple[str, str]:
-        """Return (kind, canonical_url); kind is user, likes, reposts, tracks, playlist or track."""
+        """Return (kind, canonical_url); kind is user, a profile tab's name, playlist or track."""
         parts = [p for p in urlsplit(url).path.split("/") if p]
         base = "https://soundcloud.com/"
         if len(parts) == 1:
             return "user", base + parts[0]
-        if parts[1] in SECTIONS:
-            return parts[1], base + "/".join(parts[:2])
         if parts[1] == "sets" and len(parts) >= 3:
             return "playlist", base + "/".join(parts[:4])  # a 4th part is a private share token
+        tab = parts[1].lower()
+        if tab in PUBLIC_SECTIONS:
+            return tab, f"{base}{parts[0]}/{tab}"
+        if tab in NO_TRACK_TABS:
+            raise UnsupportedURL(f"SoundCloud's {tab} tab holds no tracks.",
+                                 "Use the profile link, or its tracks, popular-tracks, albums, sets, likes "
+                                 "or reposts tab.")
         return "track", base + "/".join(parts[:3])
 
     def _intent(self, t: dict, order: int, album: dict | None = None) -> TrackIntent:
@@ -140,6 +187,12 @@ class SoundCloudProvider(Extractor):
         elif t.get("created_at"):
             date = t["created_at"][:10].replace("/", "-")
         art = t.get("artwork_url") or (t.get("user") or {}).get("avatar_url")
+        # A preview-only track gives the preview's length as `duration`, the recording's as `full_duration`.
+        # Every other track is as long as its stream, whatever `full_duration` says.
+        played, whole = t.get("duration") or 0, t.get("full_duration") or 0
+        clipped = any(c.get("snipped") for c in (t.get("media") or {}).get("transcodings") or [])
+        preview = t.get("policy") == "SNIP" or clipped or 0 < played <= PREVIEW < whole
+        length = whole if preview and whole else played or whole
         return TrackIntent(
             source_platform=self.name, platform_id=str(t.get("urn") or t.get("id")),
             source_url=t.get("permalink_url") or "", title=title, primary_artist=artist, all_artists=[artist],
@@ -147,7 +200,7 @@ class SoundCloudProvider(Extractor):
             album_artist=(album.get("user") or {}).get("username") if album else artist,
             release_type=album["playlist_type"] if album else "single",
             release_date=date, track_number=order if album else None, disc_number=1 if album else None,
-            duration=t["duration"] / 1000 if t.get("duration") else None,
+            duration=length / 1000 if length else None,
             isrc=t.get("isrc") or (t.get("publisher_metadata") or {}).get("isrc") or None,
             artwork_url=re.sub(r"-large(\.\w+)", r"-t500x500\1", art) if art else None, order=order,
             genre=t.get("genre") or None, purchase_url=t.get("purchase_url") or None,
@@ -171,50 +224,162 @@ class SoundCloudProvider(Extractor):
         kind = self._release_type(item)
         return item | {"playlist_type": kind} if kind else None
 
-    def _collection(self, kind: str, user: dict) -> list[dict]:
-        items = (self._pages(PUBLIC_SECTIONS[kind].format(user=user["id"])) if self.anonymous
-                 else self._pages(f"/users/{user['urn']}/{SECTIONS[kind]}"))
+    def _collection(self, kind: str, user: dict, stopped: list[str]) -> tuple[list[dict], list[dict], int]:
+        """One profile tab as (tracks, sets, rows that are neither)."""
+        if not self.anonymous and kind not in SECTIONS:
+            raise UnsupportedURL(f"SoundCloud's app API has no {TAB_TITLES.get(kind, kind)} list.",
+                                 "Use the profile link, which lists every upload.")
+        items = (self._pages(PUBLIC_SECTIONS[kind].format(user=user["id"]), stopped) if self.anonymous
+                 else self._pages(f"/users/{user['urn']}/{SECTIONS[kind]}", stopped))
+        rows = [self._unwrap(i) for i in items]
         # Likes and reposts mix in whole playlists, and removed uploads arrive as shells with no title.
-        return [t for t in (self._unwrap(i) for i in items)
-                if t.get("title") and t.get("kind") in (None, "track")]
+        tracks = [t for t in rows if t.get("title") and t.get("kind") in (None, "track")]
+        sets = [s for s in rows if s.get("kind") == "playlist"]
+        other = len(rows) - len(tracks) - len(sets)
+        if kind in SET_TABS and not self.anonymous:  # the app API's one list feeds both tabs
+            sets = [s for s in sets if bool(self._release_type(s)) == (kind == "albums")]
+        return tracks, sets, other
 
     def _real_extract(self, url: str) -> Resolved:
         self._match_id(url)
+        if urlsplit(url).hostname == SHORT_HOST:
+            url = self._full_link(url)
         kind, canonical = self.classify(url)
-        if kind in SECTIONS or kind == "user":
+        warnings: list[str] = []
+        stopped: list[str] = []  # why a list ended before its last page, when it did
+        if kind in PUBLIC_SECTIONS or kind == "user":
             user = self._api("/resolve", url="/".join(canonical.split("/")[:4]))
-            title, album = user["username"] + ("" if kind == "user" else f" {kind}"), None
-            tracks = self._collection("tracks" if kind == "user" else kind, user)
+            title = user["username"] + ("" if kind == "user" else f" {TAB_TITLES.get(kind, kind)}")
+            tracks, sets, other = self._collection("tracks" if kind == "user" else kind, user, stopped)
+            if stopped:
+                rows = len(tracks) + len(sets) + other
+                warnings.append(f"Read the first {_count(rows, 'row')} of this list, then the next page did "
+                                f"not load ({stopped[0]}).")
+            groups = self._grouped(sets) if kind in SET_TABS else [(None, tracks)]
+            if sets and kind not in SET_TABS:
+                warnings.append(self._left_out(kind, sets))
+            if other:
+                warnings.append(f"{_count(other, 'row')} that {'is' if other == 1 else 'are'} not a track "
+                                "or a playlist, or no longer on SoundCloud, "
+                                f"{'was' if other == 1 else 'were'} left out.")
+            # Albums, playlists and popular tracks are views of one profile, so they share its kind.
+            kind = kind if kind in ("likes", "reposts", "tracks") else "user"
         else:
             item = self._item(canonical)
             if item.get("kind") == "playlist":
                 kind, title = "playlist", item["title"]
-                album = self._album(item)
                 tracks = self._complete(item.get("tracks") or [], canonical)
                 if not tracks and item.get("urn"):
                     tracks = list(self._pages(f"/playlists/{item['urn']}/tracks"))
+                groups = [(item, tracks)]
             elif item.get("kind") == "track":
-                kind, title, tracks, album = "track", item["title"], [item], None
+                kind, title, groups = "track", item["title"], [(None, [item])]
             else:
                 raise ProviderError(f"SoundCloud resolved that link to an unsupported {item.get('kind')}.")
-        intents = [self._intent(t, n, album) for n, t in enumerate(tracks, 1) if t.get("title")]
+        unread = self._unread(groups)
         return Resolved(kind=kind, key=f"soundcloud:{kind}:{urlsplit(canonical).path.strip('/')}",
-                        title=title, url=canonical, intents=intents)
+                        title=title, url=canonical, intents=self._intents(groups), warnings=warnings + unread,
+                        partial=bool(unread or stopped))
 
-    def _complete(self, tracks: list[dict], canonical: str) -> list[dict]:
-        """A logged-out payload inlines the first few tracks in full and then leaves id-only shells."""
-        if not any(self._shell(t) for t in tracks):
-            return tracks
-        known = {t.get("id"): t for t in (self._hydrated(canonical) or {}).get("tracks") or []
-                 if isinstance(t, dict) and t.get("title")}
-        out = []
-        for t in tracks:
-            if not self._shell(t):
-                out.append(t)
-                continue
-            full = known.get(t.get("id")) or self._track(t.get("id"))
-            out.append(full or t)
+    def _full_link(self, short: str) -> str:
+        """The page a short link stands for: one request reads where it points, and tracking parameters go."""
+        short = re.sub(r"^http:", "https:", short)  # over http the link only points at its own https address
+        try:
+            r = self.http.request("GET", short, follow_redirects=False)
+        except ProviderError as e:
+            raise ProviderError(f"That SoundCloud short link could not be opened ({e.message.rstrip('.')}).",
+                                SHORT_HINT) from e
+        try:
+            target = urlsplit(urljoin(short, r.headers["location"]) if r.has_redirect_location else "")
+        except ValueError:  # a location that cannot be read as a link
+            target = urlsplit("")
+        link = urlunsplit(target._replace(query="", fragment=""))
+        if target.hostname == SHORT_HOST or not self.suitable(link):
+            raise ProviderError(f"That SoundCloud short link did not lead to a track, playlist or profile "
+                                f"(HTTP {r.status_code}).", SHORT_HINT)
+        return link
+
+    def _grouped(self, sets: list[dict]) -> list[tuple[dict, list[dict]]]:
+        """Each set with its own tracks, after the shells of all the sets are filled together."""
+        filled = iter(self._complete([t for s in sets for t in s.get("tracks") or []]))
+        return [(s, list(islice(filled, len(s.get("tracks") or [])))) for s in sets]
+
+    def _intents(self, groups: list[tuple[dict | None, list[dict]]]) -> list[TrackIntent]:
+        """A group is a set, or None for loose tracks, and its tracks, which are numbered inside it."""
+        out: list[TrackIntent] = []
+        for item, tracks in groups:
+            album = self._album(item) if item else None
+            out += [self._intent(t, n, album) for n, t in enumerate(tracks, 1) if t.get("title")]
+        if len(groups) > 1:  # several sets in one listing: `order` runs on through all of them
+            out = [i.model_copy(update={"order": n}) for n, i in enumerate(out, 1)]
         return out
+
+    @staticmethod
+    def _unread(groups: list[tuple[dict | None, list[dict]]]) -> list[str]:
+        """One warning that counts, set by set, the tracks a set lists but gave no details for."""
+        gaps = []
+        for item, tracks in groups:
+            listed = max(len(tracks), (item or {}).get("track_count") or 0)
+            read = sum(1 for t in tracks if t.get("title"))
+            if item and read < listed:
+                gaps.append(f"{listed - read} of {listed} in {item.get('title') or 'an untitled set'}")
+        more = f", and some in {_count(len(gaps) - NAMED, 'more set')}" if len(gaps) > NAMED else ""
+        text = f"Tracks that could not be read were left out: {', '.join(gaps[:NAMED])}{more}."
+        return [text] if gaps else []
+
+    @staticmethod
+    def _left_out(kind: str, sets: list[dict]) -> str:
+        """Likes and reposts list whole playlists among the tracks; say how many stay out, and which."""
+        what = {"likes": "liked ", "reposts": "reposted "}.get(kind, "") + "playlist"
+        more = f" and {len(sets) - NAMED} more" if len(sets) > NAMED else ""
+        return (f"{_count(len(sets), what)} {'was' if len(sets) == 1 else 'were'} left out: "
+                f"{', '.join(_sized(s) for s in sets[:NAMED])}{more}. "
+                "Paste a playlist's own link to read its tracks.")
+
+    def _complete(self, tracks: list[dict], canonical: str | None = None) -> list[dict]:
+        """A logged-out payload inlines the first few tracks in full and then leaves id-only shells."""
+        ids = list(dict.fromkeys(str(t["id"]) for t in tracks if self._shell(t) and t.get("id")))
+        if not ids:
+            return tracks
+        full, single = {}, ids
+        if self.anonymous:  # batches are untried on the app API, so it keeps asking for one track at a time
+            full, single = self._batches(ids)
+            passed_over = [i for i in ids if i not in full and i not in single]
+            if len(passed_over) <= RETRIED:
+                single += passed_over
+        if single:
+            full |= self._singly(single, canonical)
+        # Back into the set's own order, whichever order the answers came in.
+        return [full.get(str(t.get("id")), t) if self._shell(t) else t for t in tracks]
+
+    def _batches(self, ids: list[str]) -> tuple[dict[str, dict], list[str]]:
+        """Tracks by id, BATCH to a request, and the ids of any request that failed."""
+        full: dict[str, dict] = {}
+        failed: list[str] = []
+        for n in range(0, len(ids), BATCH):
+            chunk = ids[n:n + BATCH]
+            try:
+                rows = self._api("/tracks", ids=",".join(chunk))
+            except ProviderError:
+                rows = None
+            if isinstance(rows, list):
+                full |= self._by_id(rows)
+            else:
+                failed += chunk
+        return full, failed
+
+    def _singly(self, ids: list[str], canonical: str | None) -> dict[str, dict]:
+        """The slower way: what the set's own page inlines, then one request for each track still missing."""
+        full = self._by_id((self._hydrated(canonical) or {}).get("tracks") or []) if canonical else {}
+        for i in ids:
+            if i not in full and isinstance(track := self._track(i), dict):
+                full[i] = track
+        return full
+
+    @staticmethod
+    def _by_id(rows: list) -> dict[str, dict]:
+        """The complete tracks among some rows, by id; rows of any other shape are passed over."""
+        return {str(t["id"]): t for t in rows if isinstance(t, dict) and t.get("title") and t.get("id")}
 
     @staticmethod
     def _shell(track: dict) -> bool:

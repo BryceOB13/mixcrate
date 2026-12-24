@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from .matching import norm_isrc
@@ -73,11 +74,15 @@ class Store:
         """First hit whose file still exists, so deleted files are acquired again."""
         return next((t for t in map(self._track, self._all(sql, *args)) if Path(t.path).is_file()), None)
 
+    def by_id(self, track_id: int):
+        return self._one("SELECT * FROM tracks WHERE id=?", track_id)
+
     def by_key(self, key: str):
         return self._one("SELECT t.* FROM tracks t JOIN archive a ON a.track_id=t.id WHERE a.key=?", key)
 
     def by_isrc(self, isrc: str | None):
-        return self._one("SELECT * FROM tracks WHERE isrc=?", norm_isrc(isrc)) if isrc else None
+        code = norm_isrc(isrc)
+        return self._one("SELECT * FROM tracks WHERE isrc=?", code) if code else None
 
     def by_hash(self, digest: str):
         return self._one("SELECT * FROM tracks WHERE source_hash=? OR audio_hash=?", digest, digest)
@@ -112,17 +117,23 @@ class Store:
                             (a.bpm, a.camelot, a.energy, a.content_hash))
 
     # collections
-    def update_collection(self, key: str, title: str, url: str, intents: list[TrackIntent]) -> tuple[list[str], list[str]]:
-        """Record current members. Returns (labels added, keys newly or still removed)."""
+    def update_collection(self, key: str, title: str, url: str, intents: list[TrackIntent],
+                          partial: bool = False) -> tuple[list[str], list[str]]:
+        """Record current members. Returns (labels added, keys newly or still removed).
+
+        A listing read in part only adds: entries it does not name stay as they were, and none is removed.
+        """
         with self.lock, self.db:
             old = {r["key"] for r in self.db.execute(
                 "SELECT key FROM collection_items WHERE collection=? AND removed=0", (key,))}
             now = {i.key: i for i in intents}
-            self.db.execute("INSERT OR REPLACE INTO collections VALUES(?,?,?)", (key, title, url))
-            self.db.execute("UPDATE collection_items SET removed=1 WHERE collection=?", (key,))
+            self.db.execute("INSERT INTO collections VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET "
+                            "title=excluded.title, url=excluded.url", (key, title, url))
+            if not partial:
+                self.db.execute("UPDATE collection_items SET removed=1 WHERE collection=?", (key,))
             for n, i in enumerate(now.values(), 1):
                 self.db.execute("INSERT OR REPLACE INTO collection_items VALUES(?,?,?,?,0)", (key, i.key, n, i.label))
-            removed = [r["key"] for r in self.db.execute(
+            removed = [] if partial else [r["key"] for r in self.db.execute(
                 "SELECT key FROM collection_items WHERE collection=? AND removed=1", (key,))]
         return [i.label for k, i in now.items() if k not in old], removed
 
@@ -138,6 +149,20 @@ class Store:
         return bool(self._all(
             "SELECT 1 FROM collection_items c JOIN archive a ON a.key=c.key WHERE a.track_id=? AND c.removed=0 "
             "AND NOT (c.collection=? AND c.key=?) LIMIT 1", track_id, collection, key))
+
+    def held_alone(self, track_id: int) -> bool:
+        """True if the track was also added by something that keeps no list, such as an upload or a search."""
+        return bool(self._all("SELECT 1 FROM archive a WHERE a.track_id=? AND NOT EXISTS "
+                              "(SELECT 1 FROM collection_items c WHERE c.key=a.key) LIMIT 1", track_id))
+
+    def unarchive(self, key: str) -> None:
+        self._do("DELETE FROM archive WHERE key=?", key)
+
+    def title_shared(self, collection: str, same: Callable[[str], bool]) -> bool:
+        """True if another collection, recorded before this one, has a title that `same` accepts."""
+        rows = self._all("SELECT key, title FROM collections ORDER BY rowid")
+        earlier = rows[:next((n for n, r in enumerate(rows) if r["key"] == collection), len(rows))]
+        return any(same(r["title"] or "") for r in earlier)
 
     def collection_tracks(self, key: str) -> list[LibraryTrack]:
         return [self._track(r) for r in self._all(

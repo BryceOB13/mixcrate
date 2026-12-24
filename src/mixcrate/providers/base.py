@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import ClassVar
@@ -102,12 +103,104 @@ class Extractor(Provider):
         return self.http.download(fmt.url, dest.with_name(f"{dest.name}.{fmt.ext}"), headers, progress)
 
 
+# In the patterns below \u2013 is the en dash and \u2014 the em dash, which titles use like a hyphen.
+# (?<!\s) lets a pattern start only where a run of spaces starts, so a long run is walked once.
+# What an uploader adds to say which upload this is. It is no part of the song's name.
+_LABELS = (r"official|oficial|music video|performance video|lyrics?(?: video)?|lyrical|letra|audio"
+           r"|visuali[sz]er|hd|hq|4k|m/?v(?=\s*[\)\]])|free (?:download|dl)|premiere")
+_LABEL = re.compile(rf"\b(?:{_LABELS})\b", re.I)
+# One bracketed group, as in ' (Official Video)'. No other bracket opens inside it, so a very long title
+# with brackets left open is still read in one pass.
+_BRACKETED = re.compile(r"(?<!\s)\s*[\(\[][^()\[\]]*[\)\]]")
+# A bracket that also names another recording, as in '(Official Live Video)', stays in the title.
+_RECORDING = re.compile(r"\b(?:remix|live|(?:en|ao) vivo|acoustic|instrumental|a ?capp?ella|cover|karaoke"
+                        r"|edit|extended|dub|vip|bootleg|mashup|rework|demo|slowed|sped|nightcore|reverb|mix"
+                        rf"|(?!(?:{_LABELS})\b)[^\W\d_]+ version)\b",
+                        re.I)
+# Outside brackets a label counts only as a whole phrase at the very end, where hashtags also sit.
+_ENDINGS = (r"official\s+(?:(?:music|lyrics?|lyrical|performance)\s+)*(?:video|audio|visuali[sz]er|m/?v)"
+            r"|(?:music|lyrics?|lyrical|performance)\s+video|(?:v[ií]deo|audio)\s+oficial|video\s+lyrics?")
+_TAIL = re.compile(rf"(?:(?<!\s)\s+(?:#[^\W\d]\w*|m/v\b)"
+                   rf"|(?<![\s\-\u2013\u2014|·:,])[\s\-\u2013\u2014|·:,]*\b(?:{_ENDINGS})\b)+$", re.I)
+# 'Track 4 -' and '02 -' say where a track sits on a record, and so do 'B1.', '03', '1.' and 'Track 4:'
+# in front of 'Artist - Title'. In front of a lone title a number stays: it can be part of the name, and
+# it is what tells 'Mix 01' from 'Mix 02'.
+_POSITION = re.compile(r"(?:(?:track\s*\d{1,3}|0\d)\s*[-\u2013\u2014]"
+                       r"|(?:track\s*\d{1,3}\s*[.:)]|[a-h]{1,2}\d{1,2}\s*[.)]|0\d\s*[.)]?|\d{1,3}\s*[.)])"
+                       r"(?=.*\s[-\u2013\u2014]\s))\s+(?![\d\-\u2013\u2014.)])", re.I)
+_PIPE = re.compile(r"(?<!\s)(?:\s+\|\s*|\s*\|\s+)")
+# The dash between two years, as in 'Mix 2005 - 2008', is part of the title.
+_DASH = re.compile(r"(?<!\s)(?:(?<!(?:19|20)\d\d)\s+[-\u2013\u2014·]\s+"
+                   r"|\s+[-\u2013\u2014·]\s+(?!\s*(?:19|20)\d\d\b))")
+# 'Song - Original Mix': the right-hand side names a version of the song, so the left is the song.
+_VERSION = re.compile(r"(?:(?:original|extended|radio|club|dub|vip|album|single|instrumental|acoustic|live)"
+                      r"\s+)+(?:mix|edit|version|remix)|(?:\d{4}\s+)?(?:digital\s+)?remaster(?:ed)?"
+                      r"(?:\s+\d{4})?(?:\s+version)?|remix|live|instrumental|acoustic|extended"
+                      r"|a ?capp?ella", re.I)
+# What a channel adds after the artist's name, as in 'SomeArtistVEVO' or 'Some Artist Official'.
+_CHANNEL_WORDS = ("vevo", "official", "oficial", "music", "tv")
+# Spaces and zero-width characters at either end, which some uploads carry after the last word.
+_EDGES = re.compile(r"^[\s\u200b-\u200d\u2060\ufeff]+"
+                    r"|(?<![\s\u200b-\u200d\u2060\ufeff])[\s\u200b-\u200d\u2060\ufeff]+$")
+
+
+def _key(name: str) -> str:
+    """A name reduced for comparing: 'SomeArtistVEVO' and 'Some Artist' give the same key."""
+    text = "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if c.isalnum())
+    end = len(text)
+    while word := next((w for w in _CHANNEL_WORDS if text.endswith(w, 0, end)), None):
+        end -= len(word)
+    return text[:end] or text
+
+
+def _is_uploader(side: str, uploader: str) -> bool:
+    """True when one side of a title names the uploader, alone or first in a list of artists."""
+    first = re.split(r"[,;&]|\b(?:x|feat\.?|ft\.?|vs\.?)(?!\w)", side, maxsplit=1, flags=re.I)[0]
+    key = _key(uploader)
+    return bool(key) and key in (_key(side), _key(first))
+
+
+def _unlabelled(group: re.Match) -> str:
+    """What stays of a bracketed group: nothing when it holds a label and names no other recording."""
+    return "" if _LABEL.search(group[0]) and not _RECORDING.search(group[0]) else group[0]
+
+
+def _tidy(text: str, uploader: str) -> str:
+    """Drop labels and hashtags from the end and a track position from the start, while a name is left."""
+    cut = _TAIL.sub("", text)
+    if cut and cut[0] != "#" and cut[-1] not in "-\u2013\u2014|·:([":
+        text = cut
+    m = _POSITION.match(text)
+    if m and not _key(uploader).startswith(_key(m[0])):  # '03 Someone' keeps the number in their name
+        text = text[m.end():]
+    return text
+
+
 def split_title(raw: str, fallback_artist: str) -> tuple[str, str]:
-    """'Artist - Title (Official Video)' -> (artist, title). Remix/live qualifiers are kept."""
-    noise = r"official|music video|lyrics?( video)?|audio|visuali[sz]er|hd|hq|4k|free (download|dl)|premiere"
-    clean = re.sub(rf"\s*[\(\[][^)\]]*\b({noise})\b[^)\]]*[\)\]]", "", raw, flags=re.I).strip()
-    clean = re.sub(r"^\s*premiere\s*:\s*", "", clean, flags=re.I) or raw
-    parts = re.split(r"\s+[-–—|·]\s+", clean, maxsplit=1)
+    """'Artist - Title (Official Video)' -> (artist, title). Remix/live qualifiers are kept.
+
+    The uploader's name settles which side is the artist, so 'Title - Artist' on the artist's own channel
+    reads the right way round, and a '- Topic' channel is the artist of every title it carries.
+    """
+    uploader, topic = re.subn(r"(?<!\s)\s+-\s+Topic$", "", fallback_artist)
+    uploader = uploader.strip() or "Unknown Artist"
+    raw = _EDGES.sub("", raw)
+    clean = _BRACKETED.sub(_unlabelled, _BRACKETED.sub(_unlabelled, raw)).strip()  # twice: brackets can nest
+    clean = re.sub(r"^\s*premiere\s*:\s*", "", clean, flags=re.I)
+    clean = re.sub(r"(?<!\s)\s+[-\u2013\u2014|]$", "", clean) or raw  # a separator left where a label was
+    if topic:  # these channels carry the track's own name, dashes and all
+        return uploader, clean
+    clean = _tidy(clean, uploader)
+    main, bar, extras = clean, "", ""
+    if m := _PIPE.search(clean):  # a pipe starts the extras: an album, a series, a venue
+        main, bar, extras = clean[:m.start()], m[0], clean[m.end():]
+    if extras and _is_uploader(main, uploader):  # 'Artist | Title' on the artist's own channel
+        return main, extras
+    parts = _DASH.split(main, maxsplit=1)
     if len(parts) == 2 and all(parts):
-        return parts[0].strip(), parts[1].strip()
-    return re.sub(r"\s+-\s+Topic$", "", fallback_artist).strip() or "Unknown Artist", clean
+        left, right = parts[0].strip(), parts[1].strip()
+        if _is_uploader(right, uploader) and not _is_uploader(left, uploader):  # 'Title - Artist'
+            return right, left + bar + extras
+        if _is_uploader(left, uploader) or not _VERSION.fullmatch(right.strip("()[] ")):
+            return left, right + bar + extras
+    return uploader, clean

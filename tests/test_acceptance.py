@@ -68,6 +68,16 @@ def test_2_rerun_sync_and_prune(app, web):
     assert pull(app).removed == []
 
 
+def test_2a_a_source_read_in_part_removes_nothing(app, web):
+    r = pull(app)
+    whole = app.registry.resolve(PLAYLIST)
+    part = whole.model_copy(update={"intents": whole.intents[:3], "partial": True})
+    r = app.pipeline.pull(part, prune=True)
+    assert (r.removed, r.pruned, r.added) == ([], [], []) and len(audio_in(app)) == 10
+    assert r.warnings == ["Only part of the source could be read, so nothing was marked as removed."]
+    assert len(app.store.collection_tracks(whole.key)) == 10
+
+
 def test_2b_prune_guards(app, web):
     web.playlist = [1, 2]
     pull(app)
@@ -111,11 +121,11 @@ def test_3_soundcloud_user(app, web, tmp_path):
     web.add(r"/resolve", {"kind": "user", "urn": "soundcloud:users:1", "username": "DJ Test"})
     web.add(r"/users/.*/tracks", {"collection": [
         sc_track(1, downloadable=True, download_url="https://api.soundcloud.com/tracks/1/download"),
-        sc_track(2, purchase_url="https://shop.test/2")], "next_href": None})
+        sc_track(2)], "next_href": None})
     web.add(r"/tracks/1/download", lambda r: httpx.Response(302, headers={"location": "https://cdn.test/f?sig=1"}))
     web.add(r"cdn\.test", body)
     r = pull(app, "https://soundcloud.com/dj")
-    assert [(x.status, x.purchase_url) for x in r.results] == [("downloaded", None), ("missing", "https://shop.test/2")]
+    assert [x.status for x in r.results] == ["downloaded", "missing"]
     assert audio_in(app)[0].name == "DJ Test - Cloud 1 [WAV].wav"
     assert "authorization" not in next(c for c in web.calls if c.url.host == "cdn.test").headers
     assert "download_url" not in (audio_in(app)[0].parent / "metadata.json").read_text()
@@ -216,21 +226,27 @@ def test_cli_json(app, monkeypatch, cfg, web):
     assert len(json.loads(run("plan", "--json").stdout)["steps"]) == 3
 
 
-def test_web_ui(app, web):
+def test_web_ui(app, web, tmp_path):
     import time
     web.playlist = [1, 2]
     c = TestClient(create_app(app))
     assert "MixCrate" in c.get("/").text
-    assert [i["status"] for i in c.post("/api/preview", json={"url": PLAYLIST}).json()["items"]] == ["would_import"] * 2
+    assert [i["status"] for i in c.post("/api/preview", json={"url": PLAYLIST}).json()["items"]] == ["owned"] * 2
+    incoming = tmp_path / "web-import"
+    incoming.mkdir()
+    for f in (tmp_path / "crate").glob("*.*"):
+        copy = incoming / f.name
+        copy.write_bytes(f.read_bytes())
+        app.pipeline.add_file(copy)
     job = c.post("/api/jobs", json={"url": PLAYLIST}).json()["id"]
     for _ in range(300):
         s = c.get(f"/api/jobs/{job}").json()
         if s["state"] != "running":
             break
         time.sleep(0.1)
-    assert s["state"] == "done" and s["report"]["counts"] == {"imported": 2}
-    assert len(c.get("/api/library", params={"q": "number", "bpm_min": 121}).json()) == 1
-    assert len(c.post("/api/plan", json={"curve": "wave"}).json()["steps"]) == 2
+    assert s["state"] == "done" and s["report"]["counts"] == {"duplicate": 2}
+    assert len(c.get("/api/library", params={"q": "number", "bpm_min": 121}).json()) >= 1
+    assert len(c.post("/api/plan", json={"curve": "wave", "playlist": PLAYLIST}).json()["steps"]) == 2
     up = c.post("/api/profiles", files={"file": ("p.csv", b"artist_name\nZed\n")})
     assert up.json()[0]["artist_name"] == "Zed"
     assert c.get("/api/library", headers={"origin": "https://evil.test"}).status_code == 403

@@ -98,7 +98,7 @@ def test_split_title():
     assert split_title("A - B (Official Video)", "X") == ("A", "B")
     assert split_title("A - B (C Remix)", "X") == ("A", "B (C Remix)")
     assert split_title("B", "X - Topic") == ("X", "B")
-    assert split_title("A | B (Official Video)", "X") == ("A", "B")
+    assert split_title("A | B (Official Video)", "X") == ("X", "A | B")
 
 
 # --- matching and formats
@@ -239,10 +239,27 @@ def test_missing_ffmpeg_is_actionable(monkeypatch):
 
 def test_missing_librosa_is_actionable(monkeypatch):
     monkeypatch.setattr("mixcrate.analysis.analyzer._librosa", lambda: None)
-    with pytest.raises(MissingDependency, match="mixcrate\\[analysis\\]"):
+    with pytest.raises(MissingDependency, match=r"\[analysis\]"):
         Analyzer(AnalysisOptions(backend="librosa"))._backend()
 
 
 def test_analysis_json_round_trip():
     a = Analyzer(AnalysisOptions(backend="builtin")).analyze_samples(synth(120)[::2], 22050)
     json.dumps(a.model_dump())
+
+
+@pytest.mark.parametrize("error", [httpx.TooManyRedirects("loop"), httpx.DecodingError("bad gzip"),
+                                   httpx.InvalidURL("bad location")])
+def test_an_answer_that_cannot_be_followed_is_a_provider_error_and_is_not_retried(tmp_path, error):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        raise error
+
+    http = Http(Network(requests_per_second=1000, retries=3), httpx.MockTransport(handler))
+    with pytest.raises(ProviderError, match="could not be followed"):
+        http.get("https://files.example.test/a")
+    with pytest.raises(ProviderError, match="could not be followed"):
+        http.download("https://files.example.test/a", tmp_path / "a.mp3")
+    assert len(calls) == 2

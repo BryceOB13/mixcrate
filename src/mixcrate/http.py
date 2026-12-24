@@ -14,6 +14,8 @@ import httpx
 from .config import Network
 from .errors import ConfigError, ProviderError
 
+# A redirect that loops or points nowhere, or a body that does not unpack.
+UNREADABLE = (httpx.TooManyRedirects, httpx.InvalidURL, httpx.DecodingError)
 RETRY_STATUS = {408, 429, 500, 502, 503, 504}
 MAX_WAIT = 60.0
 Progress = Callable[[int, int | None], None]
@@ -63,17 +65,43 @@ class Http:
             delay = float(ra)
         self.sleep(delay)
 
+    def start(self, url: str, most: Callable[[httpx.Headers], int], **kw) -> httpx.Response:
+        """GET only the start of `url`: at most `most(headers)` bytes and what the last chunk adds. A body
+        that goes on past that is marked with extensions["cut"], so an endless one is never waited for."""
+        def send() -> httpx.Response:
+            with self.client.stream("GET", url, **kw) as r:
+                limit, body, cut = most(r.headers), bytearray(), False
+                for chunk in r.iter_bytes():
+                    if len(body) >= limit:
+                        cut = True
+                        break
+                    body += chunk
+                # The body is already unpacked, so the header that says how it was packed goes.
+                headers = [(k, v) for k, v in r.headers.multi_items() if k != "content-encoding"]
+                packed = "content-encoding" in r.headers
+                start = httpx.Response(r.status_code, headers=headers, content=bytes(body), request=r.request,
+                                       extensions={"cut": cut, "packed": packed})
+                if "content-length" not in r.headers:
+                    start.headers.pop("content-length", None)  # httpx fills in the length of the part that was read
+                return start
+        return self._retry(url, send)
+
     def request(self, method: str, url: str, **kw) -> httpx.Response:
+        return self._retry(url, lambda: self.client.request(method, url, **kw))
+
+    def _retry(self, url: str, send: Callable[[], httpx.Response]) -> httpx.Response:
         host = urlsplit(url).netloc
         for attempt in range(self.cfg.retries + 1):
             self.limiter.wait(host)
             try:
-                r = self.client.request(method, url, **kw)
+                r = send()
             except httpx.TransportError as e:
                 if attempt == self.cfg.retries:
                     raise ProviderError(f"Network error contacting {host}: {type(e).__name__}") from e
                 self._backoff(attempt)
                 continue
+            except UNREADABLE as e:  # trying again would end the same way
+                raise ProviderError(f"{host} gave an answer that could not be followed: {type(e).__name__}") from e
             if r.status_code in RETRY_STATUS and attempt < self.cfg.retries:
                 self._backoff(attempt, r)
                 continue
@@ -149,6 +177,8 @@ class Http:
                 if attempt == self.cfg.retries:
                     raise ProviderError(f"Download from {host} was interrupted: {type(e).__name__}",
                                         "Run the command again to resume.") from e
+            except UNREADABLE as e:
+                raise ProviderError(f"{host} gave an answer that could not be followed: {type(e).__name__}") from e
             if attempt < self.cfg.retries:
                 self._backoff(attempt, response)
         raise ProviderError(f"Download from {host} stayed incomplete after {self.cfg.retries + 1} attempts",

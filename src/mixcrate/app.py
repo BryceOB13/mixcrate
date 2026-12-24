@@ -16,8 +16,8 @@ from .models import LibraryTrack, Resolved
 from .organizer import LibraryOrganizer, write_atomic
 from .pipeline import Pipeline
 from .planning import Plan, analyze_mix, emulate, plan_set
-from .providers import (DirectProvider, Downloader, InternetArchiveProvider, Registry, SoundCloudProvider,
-                        SpotifyProvider, YouTubeProvider)
+from .providers import (DeezerProvider, DirectProvider, Downloader, InternetArchiveProvider, Registry,
+                        SoundCloudProvider, SpotifyProvider, YouTubeProvider)
 from .setlists import ArtistProfile
 from .store import Store
 
@@ -25,7 +25,7 @@ from .store import Store
 class App:
     def __init__(self, cfg: Config, transport: httpx.BaseTransport | None = None, tag_model: TagModel | None = None,
                  download: bool | None = None):
-        self.cfg = cfg
+        self.cfg, self._options = cfg, {"transport": transport, "tag_model": tag_model, "download": download}
         self.store = Store(cfg.db_path)
         self.http = Http(cfg.network, transport)
         wanted = cfg.download.enabled if download is None else download
@@ -34,12 +34,21 @@ class App:
         self.registry = Registry([
             SpotifyProvider(self.http, cfg.spotify, self.downloader),
             SoundCloudProvider(self.http, cfg.soundcloud, self.downloader),
+            DeezerProvider(self.http, self.downloader),
             YouTubeProvider(self.http, cfg.youtube, self.downloader),
-            InternetArchiveProvider(self.http), DirectProvider(self.http, cfg.crawl)])
+            InternetArchiveProvider(self.http), DirectProvider(self.http, cfg.crawl)], self.downloader)
         self.organizer = LibraryOrganizer(cfg)
         self.analyzer = Analyzer(cfg.analysis, tag_model)
         self.pipeline = Pipeline(cfg, self.store, self.http, self.registry, self.organizer,
                                  Crate(cfg.crate_folders, self.store, cfg.library), self.analyzer)
+
+    def with_settings(self, **changes) -> App:
+        """The same setup with some settings changed. Imported artists come along to a new library."""
+        other = App(self.cfg.model_copy(update=changes), **self._options)
+        known = {a["artist_name"] for a in other.store.artists()}
+        other.import_artists([p for a in self.store.artists() if a["artist_name"] not in known
+                              for p in [ArtistProfile.model_validate(a)]])
+        return other
 
     def close(self) -> None:
         self.http.close()
