@@ -15,6 +15,7 @@ from ..http import Http
 from ..models import Resolved, TrackIntent
 from . import public
 from .base import AUDIO_EXTS, Extractor, split_title
+from .streams import audio_extension, download_hls
 from .ytdlp import Downloader
 
 API = "https://api.soundcloud.com"
@@ -437,6 +438,46 @@ class SoundCloudProvider(Extractor):
             raw.unlink()
             raise AcquisitionUnavailable("The uploader's file is lossy.", "Set quality: best to accept it.")
         return raw.replace(dest.with_name(f"{dest.name}.{info.ext}"))
+
+    def native_download(self, url: str, dest: Path, quality: str = "best", progress=None) -> Path:
+        """Fetch the public stream SoundCloud's own web player uses, without an external extractor."""
+        if quality == "lossless":
+            raise AcquisitionUnavailable("SoundCloud streams are lossy, so there is no lossless copy to fetch.",
+                                         "Set quality: best to accept the lossy stream.")
+        kind, canonical = self.classify(url)
+        if kind != "track":
+            raise ProviderError("The native SoundCloud downloader accepts one track at a time.")
+        track = self._item(canonical)
+        transcodings = [t for t in (track.get("media") or {}).get("transcodings") or []
+                        if isinstance(t, dict) and t.get("url") and not t.get("snipped")]
+        if not transcodings:
+            raise ProviderError("SoundCloud offers no full-length public stream for this track.",
+                                f"Buy it: {track['purchase_url']}" if track.get("purchase_url") else None)
+
+        def rank(t: dict) -> tuple[int, int]:
+            preset = str(t.get("preset") or "")
+            m = re.search(r"(?:^|_)(\d+)k(?:\D|$)", preset)
+            return (int(m[1]) if m else 0, (t.get("format") or {}).get("protocol") == "progressive")
+
+        last = None
+        for transcoding in sorted(transcodings, key=rank, reverse=True):
+            try:
+                answered = self._api(transcoding["url"])
+                stream = answered.get("url") if isinstance(answered, dict) else None
+                if not stream:
+                    raise ProviderError("SoundCloud returned no URL for its audio stream.")
+                fmt = transcoding.get("format") or {}
+                ext = audio_extension(fmt.get("mime_type") or "", stream)
+                raw = dest.with_name(f"{dest.name}.{ext}")
+                protocol = str(fmt.get("protocol") or "").lower()
+                if protocol == "progressive":
+                    return self.http.download(stream, raw, progress=progress)
+                if protocol == "hls":
+                    return download_hls(self.http, stream, raw, progress)
+                raise ProviderError(f"SoundCloud's {protocol or 'unknown'} stream protocol is not supported.")
+            except ProviderError as e:
+                last = e
+        raise last or ProviderError("SoundCloud offered no stream the native downloader can read.")
 
     def _stream(self, intent: TrackIntent, dest: Path, quality: str, progress=None) -> Path:
         """No official download, so pull the public stream instead."""

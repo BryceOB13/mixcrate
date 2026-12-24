@@ -375,6 +375,7 @@ class SpotifyProvider(Extractor):
     def download(self, intent: TrackIntent, dest: Path, quality="best", progress=None) -> Path:
         """Spotify hosts no audio, so find the recording elsewhere and fetch that."""
         if self.downloader is None:
-            raise AcquisitionUnavailable("Spotify provides metadata; no file was found in your crate folders.",
-                                         'Install the download extra: pip install "mixcrate[download]"')
+            raise AcquisitionUnavailable(
+                "Spotify provides metadata; no file was found in your crate folders.",
+                "Enable downloading with --download or download.enabled: true; mixcrate web enables it automatically.")
         return self.downloader.fetch(intent, dest, quality, progress)

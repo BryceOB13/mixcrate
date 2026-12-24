@@ -83,12 +83,12 @@ def test_youtube_builds_a_url_when_the_intent_has_none(tmp_path):
     assert fake.downloads[0][0] == "https://www.youtube.com/watch?v=abc"
 
 
-def test_youtube_without_the_extra_explains_what_to_install(tmp_path):
+def test_youtube_without_downloading_explains_how_to_enable_it(tmp_path):
     p = youtube(None)
     assert not p.can_download(yt_intent())
     with pytest.raises(AcquisitionUnavailable) as e:
         p.download(yt_intent(), tmp_path / "track")
-    assert "mixcrate[download]" in str(e.value)
+    assert "download.enabled" in str(e.value)
 
 
 def test_soundcloud_prefers_the_uploaders_own_file(tmp_path, songs):
@@ -250,14 +250,14 @@ def test_spotify_refuses_a_match_below_the_threshold(tmp_path):
     assert fake.downloads == []
 
 
-def test_spotify_without_the_extra_stays_metadata_only(tmp_path):
+def test_spotify_without_downloading_stays_metadata_only(tmp_path):
     p = spotify(None)
     want = TrackIntent(source_platform="spotify", platform_id="t1", title="Night Drive",
                        primary_artist="Artist One", all_artists=["Artist One"])
     assert not p.can_download(want)
     with pytest.raises(AcquisitionUnavailable) as e:
         p.download(want, tmp_path / "track")
-    assert "mixcrate[download]" in str(e.value)
+    assert "download.enabled" in str(e.value)
 
 
 def test_deezer_downloads_a_matching_recording_from_another_source(tmp_path):
@@ -270,14 +270,14 @@ def test_deezer_downloads_a_matching_recording_from_another_source(tmp_path):
     assert fake.downloads == [("https://www.youtube.com/watch?v=abc", "best")]
 
 
-def test_deezer_without_the_extra_stays_metadata_only(tmp_path):
+def test_deezer_without_downloading_stays_metadata_only(tmp_path):
     p = deezer()
     want = TrackIntent(source_platform="deezer", platform_id="d1", title="Night Drive",
                        primary_artist="Artist One", all_artists=["Artist One"])
     assert not p.can_download(want)
     with pytest.raises(AcquisitionUnavailable) as e:
         p.download(want, tmp_path / "track")
-    assert "mixcrate[download]" in str(e.value)
+    assert "download.enabled" in str(e.value)
 
 
 def test_options_ask_for_mp3_and_carry_the_credentials(tmp_path):
@@ -316,7 +316,7 @@ def test_missing_yt_dlp_is_named_as_a_missing_dependency(monkeypatch):
     monkeypatch.setitem(sys.modules, "yt_dlp", None)
     with pytest.raises(MissingDependency) as e:
         _ = Downloader(Download(enabled=True)).module
-    assert "mixcrate[download]" in str(e.value)
+    assert "pip install yt-dlp" in str(e.value)
 
 
 def test_app_wires_the_downloader_only_when_asked(cfg, web):
@@ -332,6 +332,7 @@ def test_app_wires_the_downloader_only_when_asked(cfg, web):
     on = App(cfg, transport=httpx.MockTransport(web), download=True)
     try:
         assert isinstance(on.downloader, Downloader)
+        assert set(on.downloader.native) == {"youtube", "soundcloud"}
         assert on.registry.for_url("https://www.youtube.com/watch?v=abc").can_download(yt_intent())
     finally:
         on.close()
@@ -345,6 +346,21 @@ def test_the_config_switches_the_downloader_on(cfg, web):
     try:
         assert a.downloader is not None
         assert a.downloader.threshold == cfg.match_threshold
+    finally:
+        a.close()
+
+
+def test_download_credentials_are_shared_with_native_http(cfg, web, tmp_path):
+    from mixcrate.app import App
+
+    cookies = tmp_path / "cookies.txt"
+    cookies.write_text("# Netscape HTTP Cookie File\n")
+    cfg.download.cookies_file = cookies
+    cfg.download.proxy = "http://proxy.test:8080"
+    a = App(cfg, transport=httpx.MockTransport(web), download=True)
+    try:
+        assert a.http.cfg.cookies_file == cookies
+        assert a.http.cfg.proxy == "http://proxy.test:8080"
     finally:
         a.close()
 

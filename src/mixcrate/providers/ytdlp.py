@@ -1,4 +1,4 @@
-"""Audio acquisition through yt-dlp, for sources that only host metadata."""
+"""Native audio acquisition, with the bundled yt-dlp as a fallback."""
 from __future__ import annotations
 
 import glob
@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import Download
-from ..errors import AcquisitionUnavailable, MissingDependency, ProviderError
+from ..errors import AcquisitionUnavailable, AnalysisError, MissingDependency, ProviderError
 from ..http import Progress
 from ..matching import ranked
 from ..models import TrackIntent
@@ -50,7 +50,7 @@ def _hook(progress: Progress):
 
 
 class Downloader:
-    """One configured yt-dlp instance shared by the providers that need it."""
+    """Native provider acquisition and the bundled yt-dlp fallback, shared by every source."""
 
     def __init__(self, cfg: Download, cookies_file: Path | None = None, proxy: str | None = None,
                  threshold: float = 80):
@@ -59,18 +59,28 @@ class Downloader:
         self.proxy = cfg.proxy or proxy
         self.threshold = threshold
         self._module = None
+        self.native: dict[str, Any] = {}
 
-    @property
-    def module(self):
+    def attach(self, *providers) -> None:
+        """Use each provider's public search and stream support before reaching for yt-dlp."""
+        self.native |= {p.name: p for p in providers}
+
+    def _optional_module(self):
         if self._module is None:
             try:
                 import yt_dlp
             except ImportError:
-                raise MissingDependency(
-                    "yt-dlp is not installed, so audio cannot be fetched from YouTube or Spotify.",
-                    'Install the download extra: pip install "mixcrate[download]"') from None
+                return None
             self._module = yt_dlp
         return self._module
+
+    @property
+    def module(self):
+        if (yt := self._optional_module()) is None:
+            raise MissingDependency(
+                "The yt-dlp fallback is not installed.",
+                "Reinstall MixCrate, or install it directly: pip install yt-dlp")
+        return yt
 
     def options(self, dest: Path | None = None, progress: Progress | None = None) -> dict[str, Any]:
         opts: dict[str, Any] = {
@@ -109,9 +119,25 @@ class Downloader:
         except yt.utils.DownloadError as e:
             raise self._explain(_clean(str(e)), url) from None
 
+    def _native_search(self, query: str, limit: int, source: str) -> list[TrackIntent] | None:
+        provider = self.native.get(source)
+        if provider is None:
+            return None
+        try:
+            hits = provider.search(query, limit)
+        except ProviderError:
+            if self._optional_module() is None:
+                raise
+            return None  # the optional extractor may understand a changed page
+        if hits or self._optional_module() is None:
+            return hits[:limit]
+        return None
+
     def search(self, query: str, limit: int | None = None, source: str = "youtube") -> list[TrackIntent]:
         """Resolve a free-text query to candidate recordings without opening any of them."""
         limit = limit or self.cfg.search_results
+        if (native := self._native_search(query, limit, source)) is not None:
+            return native
         yt = self.module
         if not (prefix := SEARCH.get(source)):
             raise ProviderError(f"{source} is not a search source.", f"Use one of {', '.join(SEARCH)}.")
@@ -140,6 +166,37 @@ class Downloader:
                 duration=entry.get("duration"), artwork_url=entry.get("thumbnail")))
         return out
 
+    def _native_download(self, url: str, dest: Path, quality: str,
+                         progress: Progress | None) -> Path | None:
+        provider = next((p for p in self.native.values() if p.suitable(url)), None)
+        if provider is None:
+            return None
+        try:
+            raw = provider.native_download(url, dest, quality, progress)
+            return self._native_mp3(raw, dest)
+        except AcquisitionUnavailable:
+            raise
+        except ProviderError:
+            if self._optional_module() is None:
+                raise
+        return None  # protected, expired or changed stream: let the optional extractor try
+
+    def _native_mp3(self, raw: Path, dest: Path) -> Path:
+        """Keep native downloads consistent with the optional backend without re-encoding MP3s."""
+        from ..audio import probe, to_mp3
+
+        try:
+            info = probe(raw)
+            if info.ext == "mp3":
+                return raw if raw.suffix.lower() == ".mp3" else raw.replace(dest.with_name(f"{dest.name}.mp3"))
+            out = dest.with_name(f"{dest.name}.mp3")
+            to_mp3(raw, out, _bitrate(self.cfg.mp3_bitrate) + "k")
+            raw.unlink(missing_ok=True)
+            return out
+        except AnalysisError as e:
+            raw.unlink(missing_ok=True)
+            raise ProviderError(f"The downloaded stream could not be read as audio: {e.message}") from e
+
     def download(self, url: str, dest: Path, quality: str = "best",
                  progress: Progress | None = None) -> Path:
         if quality == "lossless":
@@ -148,6 +205,8 @@ class Downloader:
                 "Set quality: best to accept the lossy stream.")
         dest.parent.mkdir(parents=True, exist_ok=True)
         self._clear(dest)
+        if (native := self._native_download(url, dest, quality, progress)) is not None:
+            return native
         opts = self.options(dest, progress)
         yt = self.module
         try:

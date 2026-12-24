@@ -27,15 +27,21 @@ class App:
                  download: bool | None = None):
         self.cfg, self._options = cfg, {"transport": transport, "tag_model": tag_model, "download": download}
         self.store = Store(cfg.db_path)
-        self.http = Http(cfg.network, transport)
+        network = cfg.network.model_copy(update={
+            "cookies_file": cfg.download.cookies_file or cfg.network.cookies_file,
+            "proxy": cfg.download.proxy or cfg.network.proxy,
+        })
+        self.http = Http(network, transport)
         wanted = cfg.download.enabled if download is None else download
         self.downloader = Downloader(cfg.download, cookies_file=cfg.network.cookies_file, proxy=cfg.network.proxy,
                                      threshold=cfg.match_threshold) if wanted else None
+        soundcloud = SoundCloudProvider(self.http, cfg.soundcloud, self.downloader)
+        youtube = YouTubeProvider(self.http, cfg.youtube, self.downloader)
+        if self.downloader is not None:
+            self.downloader.attach(youtube, soundcloud)
         self.registry = Registry([
-            SpotifyProvider(self.http, cfg.spotify, self.downloader),
-            SoundCloudProvider(self.http, cfg.soundcloud, self.downloader),
-            DeezerProvider(self.http, self.downloader),
-            YouTubeProvider(self.http, cfg.youtube, self.downloader),
+            SpotifyProvider(self.http, cfg.spotify, self.downloader), soundcloud,
+            DeezerProvider(self.http, self.downloader), youtube,
             InternetArchiveProvider(self.http), DirectProvider(self.http, cfg.crawl)], self.downloader)
         self.organizer = LibraryOrganizer(cfg)
         self.analyzer = Analyzer(cfg.analysis, tag_model)
