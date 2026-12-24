@@ -13,7 +13,11 @@ from .errors import AcquisitionUnavailable
 from .models import TrackIntent
 
 VERSION_WORDS = {"remix", "live", "acoustic", "instrumental", "acapella", "cover", "karaoke", "slowed", "sped",
-                 "nightcore", "reverb", "demo", "bootleg", "edit", "mashup", "dub", "rework", "vip", "extended"}
+                 "nightcore", "reverb", "demo", "bootleg", "edit", "mashup", "dub", "rework", "vip", "extended",
+                 "clean", "fast", "bass", "boosted", "chopped", "slopped", "screwed", "parody", "flip", "432hz"}
+# A different recording can carry the same title and artist. Five seconds allows codec padding and small
+# upload differences without accepting a remix, an extra verse, a video intro or a shortened edit.
+MAX_DURATION_DIFFERENCE = 5.0
 _DROP = re.compile(r"[\(\[]\s*(original mix|remaster(ed)?( \d{4})?|\d{4} remaster(ed)?|album version|explicit|clean)\s*[\)\]]"
                    r"|\s+-\s+(\d{4} )?remaster(ed)?( \d{4})?$", re.I)
 _FEAT = re.compile(r"\s*[\(\[]?\b(feat\.?|ft\.?|featuring)\s+([^)\]]+)[\)\]]?", re.I)
@@ -79,14 +83,17 @@ def score(want: TrackIntent, got: TrackIntent) -> Score:
         total, weight = total + 100 * math.exp(-0.1 * diff) * 0.10, weight + 0.10
         notes.append(f"duration off by {diff:.0f}s")
     total /= weight
-    if words := (set(a.split()) ^ set(b.split())) & VERSION_WORDS:
+    wanted_versions = set(slug(want.title).split())
+    got_versions = set(slug(got.title).split())
+    if words := (wanted_versions ^ got_versions) & VERSION_WORDS:
         total -= 25
         notes.append("version differs: " + ", ".join(sorted(words)))
     if set(re.findall(r"\d+", a)) != set(re.findall(r"\d+", b)):  # Part 1 is not Part 2
         total = min(total, 60)
         notes.append("numbers differ")
-    if diff is not None and diff > 20:
+    if diff is not None and diff > MAX_DURATION_DIFFERENCE:
         total = min(total, 60)
+        notes.append("duration exceeds the five-second identity limit")
     if artist < 60 or title < 60:
         total = min(total, 60)
     return Score(round(max(total, 0), 1), ", ".join(notes))

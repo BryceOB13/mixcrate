@@ -37,6 +37,10 @@ class FakeYtDlp(Downloader):
         out.write_bytes(b"ID3")
         return out
 
+    @staticmethod
+    def _verify_duration(intent: TrackIntent, path: Path) -> None:
+        pass
+
 
 def http_for(cfg: Network, handler=None) -> Http:
     h = Http(cfg, httpx.MockTransport(handler or (lambda r: httpx.Response(500))))
@@ -148,6 +152,24 @@ def test_spotify_downloads_the_closest_match(tmp_path):
     assert fake.downloads == [("https://www.youtube.com/watch?v=abc", "best")]
 
 
+def test_spotify_rejects_the_mislabeled_gotta_blast_recording(tmp_path):
+    want = TrackIntent(source_platform="spotify", platform_id="7de1qGSxUfnKLNqncRksuk",
+                       title="Gotta Blast (feat. Diego Money & Bandman Fari)", primary_artist="Tay-K",
+                       all_artists=["Tay-K", "Diego Money", "Bandmanfari"], duration=131)
+    wrong = TrackIntent(source_platform="soundcloud", platform_id="soundcloud:tracks:597044796",
+                        source_url="https://soundcloud.com/bryson-wilbur-579547055/diego-money-ft-tay-k-ft",
+                        title="Gotta Blast", primary_artist="Diego money Ft Tay-K Ft Bandman Fari and Lil Bsavage",
+                        all_artists=["Diego money Ft Tay-K Ft Bandman Fari and Lil Bsavage"], duration=138.612)
+    right = TrackIntent(source_platform="soundcloud", platform_id="soundcloud:tracks:865741696",
+                        source_url="https://soundcloud.com/nostrategyplug/tay-k-x-no-strategy-gotta-blast",
+                        title="Gotta Blast (feat. Diego Money & Bandmanfari)",
+                        primary_artist="Tay-K x No Strategy", all_artists=["Tay-K x No Strategy"], duration=130.819)
+    fake = FakeYtDlp([wrong, right])
+    got = spotify(fake).download(want, tmp_path / "track")
+    assert got.name == "track.mp3"
+    assert fake.downloads == [(right.source_url, "best")]
+
+
 class FlakyYtDlp(FakeYtDlp):
     """Refuses the uploads a bot check would refuse."""
 
@@ -183,6 +205,36 @@ def test_spotify_says_so_when_every_candidate_is_blocked(tmp_path):
     with pytest.raises(ProviderError) as e:
         spotify(FlakyYtDlp(hits, broken={h.source_url for h in hits})).download(want, tmp_path / "track")
     assert "2 candidates" in str(e.value)
+
+
+def test_actual_audio_length_is_checked_even_when_candidate_metadata_lies(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    want = TrackIntent(source_platform="spotify", platform_id="t1", title="Night Drive",
+                       primary_artist="Artist One", all_artists=["Artist One"], duration=131)
+    wrong = yt_intent(title="Night Drive", duration=131)
+    right = yt_intent(platform_id="abc2", source_url="https://www.youtube.com/watch?v=abc2",
+                      title="Night Drive", duration=132)
+    fake = FakeYtDlp([wrong, right])
+    monkeypatch.setattr(FakeYtDlp, "_verify_duration", Downloader._verify_duration)
+    lengths = iter([138.657959, 130.847347])
+    monkeypatch.setattr("mixcrate.audio.probe", lambda path: SimpleNamespace(duration=next(lengths)))
+    got = spotify(fake).download(want, tmp_path / "track")
+    assert got.name == "track.mp3"
+    assert [url for url, _ in fake.downloads] == [wrong.source_url, right.source_url]
+
+
+def test_an_unverified_download_is_deleted_instead_of_saved(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    want = TrackIntent(source_platform="spotify", platform_id="t1", title="Night Drive",
+                       primary_artist="Artist One", all_artists=["Artist One"], duration=131)
+    fake = FakeYtDlp([yt_intent(title="Night Drive", duration=131)])
+    monkeypatch.setattr(FakeYtDlp, "_verify_duration", Downloader._verify_duration)
+    monkeypatch.setattr("mixcrate.audio.probe", lambda path: SimpleNamespace(duration=138.657959))
+    with pytest.raises(ProviderError, match="different recording or edit"):
+        spotify(fake).download(want, tmp_path / "track")
+    assert not (tmp_path / "track.mp3").exists()
 
 
 class FakeYouTubeDL:

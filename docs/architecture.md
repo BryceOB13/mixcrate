@@ -126,9 +126,10 @@ when a source has no file for a track.
 ## Matching
 
 Score 0-100 from artist, title, album and duration. An exact ISRC match scores 100.
-Version words (remix, live, acoustic, instrumental...) present on one side only
-cost 25 points, and a duration gap over 20 s caps the score at 60.
-Between candidates within 3 points, the higher-quality file wins.
+Version words (remix, clean, live, acoustic, instrumental, sped-up...) present on one side only
+cost 25 points, and a duration gap over 5 s caps the score at 60. After a candidate downloads, its
+actual audio duration is checked against the request again; a mismatch is deleted and the next
+candidate gets a turn. Between candidates within 3 points, the higher-quality file wins.
 
 ## Sync
 

@@ -282,7 +282,7 @@ def test_youtube_falls_back_to_ytdlp_when_the_markup_moves_on():
 
 def test_a_blocked_upload_does_not_stop_the_next_candidate_from_being_tried(tmp_path):
     want = TrackIntent(source_platform="spotify", platform_id="t1", title="Night Drive",
-                       primary_artist="Artist One", all_artists=["Artist One"], duration=240)
+                       primary_artist="Artist One", all_artists=["Artist One"])
     blocked = TrackIntent(source_platform="youtube", platform_id="a", source_url="https://youtu.be/a",
                           title="Night Drive", primary_artist="Artist One", all_artists=["Artist One"],
                           duration=240)

@@ -80,7 +80,7 @@ class Download(Strict):
     cookies_from_browser: str | None = None
     proxy: str | None = None
     mp3_bitrate: str = "320"
-    search_results: int = Field(default=5, ge=1, le=25)
+    search_results: int = Field(default=10, ge=1, le=25)
     timeout: float = 30
     # Tried in order, so one source going down or refusing a recording is not the end of the pull.
     sources: list[str] = Field(default_factory=lambda: ["youtube", "soundcloud"])
