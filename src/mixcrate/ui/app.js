@@ -1124,22 +1124,112 @@ let trialled = 0;
 let arranging = false;
 const layoutNow = () => setup.layouts?.find(layout => layout.id === setup.layout);
 
-/** Paths as the folders they make. Each line is indented by how deep it is, and a folder is named once. */
-function folderTree(paths) {
+/**
+ * Paths as the rows of a folder tree, sorted as a file browser sorts them. Folders that hold nothing but
+ * another folder share a row. A track keeps its key in every structure, so its row can travel.
+ */
+function treeRows(paths) {
+  const root = { folders: new Map(), files: [] };
+  paths.forEach((path, index) => {
+    const names = path.split('/');
+    const file = names.pop();
+    let here = root;
+    for (const name of names) {
+      if (!here.folders.has(name)) here.folders.set(name, { folders: new Map(), files: [] });
+      here = here.folders.get(name);
+    }
+    here.files.push({ key: `track ${index}`, name: file });
+  });
   const rows = [];
-  let last = [];
-  for (const path of paths) {
-    const parts = path.split('/');
-    let same = 0;
-    while (same < parts.length - 1 && parts[same] === last[same]) same++;
-    parts.slice(same).forEach((name, index) => {
-      const depth = same + index;
-      const file = depth === parts.length - 1;
-      rows.push(`<li class="${file ? 'file' : 'dir'}" style="--d:${depth}">${esc(name)}</li>`);
-    });
-    last = parts;
+  const sorted = (list, name) => list.sort((a, b) => name(a).localeCompare(name(b), undefined, { numeric: true }));
+  const walk = (folder, path, depth) => {
+    for (let [name, inside] of sorted([...folder.folders], entry => entry[0])) {
+      while (inside.folders.size === 1 && !inside.files.length) {
+        const [[next, deeper]] = inside.folders;
+        name += ` / ${next}`;
+        inside = deeper;
+      }
+      rows.push({ key: `folder ${path}/${name}`, name, depth, folder: true });
+      walk(inside, `${path}/${name}`, depth + 1);
+    }
+    for (const file of sorted(folder.files, entry => entry.name)) rows.push({ ...file, depth });
+  };
+  walk(root, '', 0);
+  return rows;
+}
+
+const INDENT = 18;
+const TRAVEL = 'cubic-bezier(0.5, 0, 0.15, 1)';  // away gently, home softly
+let drawnTree = '';
+let pouring = { timer: 0, into: '' };  // a pile that is about to be sorted
+
+/** Show the folders some paths make. Tracks travel from where they are now, even halfway through a move. */
+function drawTree(paths, still = false) {
+  const tree = $('#treeview');
+  const wanted = JSON.stringify(paths);
+  if (wanted === drawnTree || wanted === pouring.into) return;
+  clearTimeout(pouring.timer);
+  pouring.into = '';
+  drawnTree = wanted;
+  tree.querySelectorAll('.gone').forEach(row => row.remove());
+  const before = new Map([...tree.children].map(row => [row.dataset.key, { row, box: row.getBoundingClientRect(), depth: Number(row.dataset.depth) }]));
+  const top = tree.getBoundingClientRect().top;
+  tree.getAnimations({ subtree: true }).forEach(motion => motion.cancel());
+
+  const rows = treeRows(paths).map(({ key, name, depth, folder }) => {
+    const row = before.get(key)?.row || document.createElement('li');
+    row.className = folder ? 'dir' : 'file';
+    row.dataset.key = key;
+    row.dataset.depth = depth;
+    row.style.setProperty('--d', depth);
+    row.textContent = row.title = name;
+    return row;
+  });
+  tree.replaceChildren(...rows);
+  if (still || calm.matches || !before.size || $('#layouts').dataset.open !== 'true') return;
+
+  const after = rows.map(row => row.getBoundingClientRect());
+  let track = 0;
+  let opening = 0;
+  rows.forEach((row, index) => {
+    const was = before.get(row.dataset.key);
+    const folder = row.className === 'dir';
+    if (was) {
+      const x = was.box.left - after[index].left + (was.depth - row.dataset.depth) * INDENT;
+      const y = was.box.top - after[index].top;
+      const delay = folder ? 0 : 45 * track++;
+      if (Math.abs(x) < 1 && Math.abs(y) < 1) return;
+      row.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }], { duration: 460, delay, easing: TRAVEL, fill: 'backwards' });
+      // Lit while it travels, then back among the others.
+      if (!folder) row.animate([{ color: 'var(--accent)' }, { color: 'var(--accent)', offset: 0.7 }, {}], { duration: 900, delay, fill: 'backwards' });
+    } else {
+      const timing = { duration: 320, delay: 120 + 55 * opening++, fill: 'backwards' };
+      row.animate([{ opacity: 0, transform: 'translateX(-8px)' }, {}], { ...timing, easing: 'ease-out' });
+      row.animate([{ transform: 'scale(0.2)' }, {}], { ...timing, easing: POP, pseudoElement: '::before' });
+    }
+  });
+  // Folders nothing is in any more fade where they stood.
+  const here = new Set(rows);
+  for (const { row, box } of before.values()) {
+    if (here.has(row)) continue;
+    row.classList.add('gone');
+    row.ariaHidden = 'true';
+    row.style.top = `${box.top - top}px`;
+    tree.append(row);
+    row.animate([{}, { opacity: 0, transform: 'translateX(8px)' }], { duration: 160, easing: 'ease-in', fill: 'forwards' }).onfinish = () => row.remove();
   }
-  return rows.join('');
+}
+
+/** The same tracks in one loose pile, then sorted into their folders. */
+function pourTree() {
+  if (calm.matches || pouring.into || !drawnTree) return;
+  const into = drawnTree;
+  const paths = JSON.parse(into);
+  drawTree(paths.map(path => path.split('/').pop()), true);
+  pouring = {
+    into,
+    timer: setTimeout(() => { pouring.into = ''; drawTree(paths); }, 320),
+  };
 }
 
 /** The pieces a structure of your own can use, in words. */
@@ -1152,24 +1242,31 @@ function drawLayouts() {
   picked ||= setup.layout;
   const shown = setup.layouts.find(layout => layout.id === picked);
   const own = picked === 'custom';
-  const held = $('#layout').contains(document.activeElement);
-  $('#layout').querySelectorAll('label').forEach(label => label.remove());
-  $('#layout').insertAdjacentHTML('beforeend', setup.layouts.map(({ id, name }) =>
-    `<label><input type="radio" name="layout" value="${id}"${id === picked ? ' checked' : ''}><span>${esc(name)}</span></label>`).join(''));
-  if (held) $(`#layout [value="${picked}"]`).focus({ preventScroll: true });
-  setText($('#about'), shown.about);
-  $('#treeview').innerHTML = folderTree(shown.example);
+  if (!$('#layout label')) {
+    $('#layout').insertAdjacentHTML('beforeend', setup.layouts.map(({ id, name }) =>
+      `<label><input type="radio" name="layout" value="${id}"><span>${esc(name)}</span></label>`).join(''));
+    // Room for the longest example, so the panel keeps its height while structures change.
+    $('#treeview').style.setProperty('--rows', Math.max(...setup.layouts.map(layout => treeRows(layout.example).length)));
+  }
+  $(`#layout [value="${picked}"]`).checked = true;
+  let { about, example } = shown;
   const form = $('#own');
   if (own && form.hidden) {
     // Until one has been written, it starts from the structure in use.
     const fresh = setup.layout !== 'custom' && shown.folder === setup.layouts.find(layout => layout.id === 'artist').folder;
     const base = fresh ? layoutNow() : shown;
-    if (fresh) $('#treeview').innerHTML = folderTree(base.example);
+    example = base.example;
     form.folder.value = base.folder === '.' ? '' : base.folder;
     form.file.value = base.file.replace(/\.\{ext\}$/, '');
     form.extras.checked = base.extras;
+  } else if (own && ownEdited()) {
+    example = null;  // what is being written stays on show
   }
   form.hidden = !own;
+  if (example) {
+    setText($('#about'), about);
+    drawTree(example);
+  }
   offerMove();
   if (!arranging) {
     setText($('#move span'), `New downloads use this. ${count(setup.tracks, 'saved track')} can move into it too.`);
@@ -1178,13 +1275,21 @@ function drawLayouts() {
   $('#move button').setAttribute('aria-disabled', String(arranging));
 }
 
-/** Moving is offered for the structure in use, so not while a different one is being written. */
-function offerMove() {
+/** Whether the form holds something other than the structure of your own that is saved. */
+function ownEdited() {
   const form = $('#own');
   const saved = setup.layouts.find(layout => layout.id === 'custom');
-  const edited = picked === 'custom' && (form.folder.value.trim().replace(/^\/+|\/+$/g, '') !== saved.folder.replace(/^\.$/, '')
-    || form.file.value.trim().replace(/\.\{ext\}$/, '') !== saved.file.replace(/\.\{ext\}$/, '') || form.extras.checked !== saved.extras);
-  $('#move').hidden = !setup.tracks || picked !== setup.layout || edited;
+  return form.folder.value.trim().replace(/^\/+|\/+$/g, '') !== saved.folder.replace(/^\.$/, '')
+    || form.file.value.trim().replace(/\.\{ext\}$/, '') !== saved.file.replace(/\.\{ext\}$/, '') || form.extras.checked !== saved.extras;
+}
+
+/** Moving is offered for the structure in use, so not while a different one is being written. */
+function offerMove() {
+  const own = picked === 'custom';
+  const offered = picked === setup.layout && !(own && ownEdited());
+  $('#move').hidden = !setup.tracks || (own && !offered);
+  // A ready-made structure is in use a moment after it is picked. The row keeps its place until then.
+  $('#move').classList.toggle('soon', !offered);
 }
 
 let layoutTurn = 0;  // goes up with every choice, so a late answer cannot undo a newer one
@@ -1216,6 +1321,7 @@ $('#arrange').onclick = () => {
   $('#own').hidden = true;
   drawLayouts();
   fold($('#layouts'), $('#arrange'), show);
+  if (show) pourTree();
   if (show) refreshSetup();  // the number of saved tracks may have grown
 };
 async function refreshSetup() {
@@ -1246,7 +1352,7 @@ $('#own').addEventListener('input', () => {
     try {
       const { example } = await post('/api/layout/preview', ownLayout());
       if (turn !== trialled) return;
-      $('#treeview').innerHTML = folderTree(example);
+      drawTree(example);
       setText($('#about'), 'Folders and names put together from the pieces you choose.');
     } catch (error) {
       if (turn === trialled) setText($('#about'), said(error));
@@ -1273,6 +1379,7 @@ $('#own').onsubmit = event => {
 $('#move button').onclick = async () => {
   if (arranging) return;
   arranging = true;
+  $('#treeview').classList.add('busy');
   fail();
   drawLayouts();
   setText($('#move button'), 'Moving…');
@@ -1289,12 +1396,16 @@ $('#move button').onclick = async () => {
     const { moved = 0, failed = 0 } = job.report.counts;
     notice(moved ? `${count(moved, 'track')} moved. Playlists point to the new places.` : 'Every track is in place already.',
       { label: 'Show folder', run: () => $('#show').click() });
-    if (moved) lookAgain();
+    if (moved) {
+      pourTree();
+      lookAgain();
+    }
     if (failed) fail(`${count(failed, 'track')} could not be moved:\n${job.report.results.filter(result => result.status === 'failed').map(result => `${result.label}: ${result.detail}`).join('\n')}`);
   } catch (error) {
     fail(said(error));
   } finally {
     arranging = false;
+    $('#treeview').classList.remove('busy');
     drawLayouts();
   }
 };

@@ -4,7 +4,7 @@
 
 - Folder structures: by playlist, artist, genre, tempo, key or month, in one folder, or your own.
   Playlist folders are the new default. **Move them** in the page, or `mixcrate library arrange`,
-  moves saved tracks.
+  moves saved tracks. Pick a structure and four example tracks travel into its folders.
 - `MixCrate library.csv` lists how, when and where every track arrived, and the same is kept in each
   file's tags.
 - A player that stays while you change tabs.

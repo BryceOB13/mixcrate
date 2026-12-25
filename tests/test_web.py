@@ -369,7 +369,8 @@ def test_the_folder_layout_can_be_changed_and_applied(client, app, config_file, 
 def test_a_folder_structure_of_your_own(client, app, config_file):
     ask = lambda **kw: client.post("/api/layout/preview", json=kw)
     shown = ask(folder="{playlist}/{camelot}", file="{bpm:03d} {title}").json()["example"]
-    assert shown == ["Friday Warmup/8A/124 Night Bus.mp3", "Friday Warmup/9A/131 Glasshouse.mp3"]
+    assert shown == ["Friday Warmup/8A/124 Night Bus.mp3", "Friday Warmup/9A/131 Glasshouse.mp3",
+                     "Late Room/9A/126 Slow Orbit.mp3", "Late Room/4B/128 Tidewater.mp3"]
     assert ask(folder="", file="{title}").json()["example"][0] == "Night Bus.mp3"
     for bad in ({"folder": "{nope}"}, {"folder": "../out"}, {"folder": "{"}, {"file": "{title:02d}"}, {"file": "{title.x}"},
                 {"file": "{0}"}, {"file": "{title!r:>9999999999}"}):

@@ -44,18 +44,22 @@ PICTURES = {b"\xff\xd8\xff": "image/jpeg", b"\x89PNG": "image/png", b"GIF8": "im
 FRESH = {"Cache-Control": "no-cache"}  # the browser checks for a newer copy on every load
 
 
-def _sample(title: str, artist: str, album: str, number: int, genre: str, bpm: float, camelot: str) -> dict:
+def _sample(title: str, artist: str, album: str, number: int, genre: str, bpm: float, camelot: str,
+            playlist: str, month: str) -> dict:
     """An invented track, for showing what a folder structure looks like."""
     intent = TrackIntent(source_platform="spotify", title=title, primary_artist=artist, all_artists=[artist], album=album,
                          release_type="album", release_date="2024", track_number=number, genre=genre, isrc="QZABC2400001",
                          platform_id="1a2b3c", order=number)
     analysis = SimpleNamespace(bpm=bpm, camelot=camelot)
-    return {"intent": intent, "ext": "mp3", "quality": "320kbps", "analysis": analysis, "playlist": "Friday Warmup",
-            "origin": Origin(added="2026-12-24T20:00:00Z")}
+    return {"intent": intent, "ext": "mp3", "quality": "320kbps", "analysis": analysis, "playlist": playlist,
+            "origin": Origin(added=f"{month}-24T20:00:00Z")}
 
 
-SAMPLES = [_sample("Night Bus", "Dex Ferro", "Last Stop", 3, "House", 124, "8A"),
-           _sample("Glasshouse", "Nadia Quill", "Rooms", 1, "Garage", 131, "9A")]
+# Every structure splits these four differently, so the page can show them moving from one to the next.
+SAMPLES = [_sample("Night Bus", "Dex Ferro", "Last Stop", 3, "House", 124, "8A", "Friday Warmup", "2026-12"),
+           _sample("Glasshouse", "Nadia Quill", "Rooms", 1, "Garage", 131, "9A", "Friday Warmup", "2026-12"),
+           _sample("Slow Orbit", "Dex Ferro", "Last Stop", 5, "Garage", 126, "9A", "Late Room", "2026-12"),
+           _sample("Tidewater", "Nadia Quill", "Rooms", 4, "House", 128, "4B", "Late Room", "2026-11")]
 
 
 class PullRequest(BaseModel):
