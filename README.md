@@ -62,15 +62,22 @@ of the page, tagged and analyzed.
 - **Folders to check** picks where MixCrate looks for songs you already have. They are marked **On
   your device** and not downloaded again. Files kept only in iCloud are matched by name.
 - **Change folder** picks where music is saved, and remembers it in your config.
+- **Folders** picks how it is split up: by playlist, artist, genre, tempo, key or month, in one
+  folder, or in a structure you put together yourself. Saved tracks can move into a new structure
+  at any time. See [Folder structures](#folder-structures).
 
-**Library.** Everything you have, with BPM, key and energy, filtered as you type.
+**Library.** Everything you have, as a list or as covers. Drag the BPM and energy sliders, pick keys,
+or filter by artist, playlist or tag. Click a track to play it; the player stays while you change
+tabs. Open a track's details to see when it was added, where it came from and which playlists it is in.
 
-**Plan a set.** Orders a playlist, or the whole library, along an energy curve and says why each
-track follows the one before it.
+**Plan a set.** Orders a playlist, your filtered tracks or the whole library along an energy curve
+and says why each track follows the one before it. Drag a spine or a row to change the order. Key
+clashes and tempo jumps are marked while you drag. Save the result as a playlist.
 
 ![The Plan a set page: an energy strip above a table of tracks with BPM, key and a reason for each step](docs/images/plan-a-set.png)
 
-**Artists.** Import artist profiles. Their tags are applied to those artists' tracks.
+**Artist tags**, at the foot of the Library, imports artist profiles. Their tags are applied to those
+artists' tracks.
 
 ## What each link gives you
 
@@ -171,6 +178,29 @@ mixcrate plan --target-energy rising --export set.m3u8
 playlist or setlist instead of the whole library, `--reference recorded-mix.mp3` follows the shape
 of a recorded mix, and `--export` writes M3U8 or Rekordbox XML.
 
+### Plan with a model
+
+MixCrate's own planner runs anywhere and needs nothing installed. A language model can plan instead,
+from track names, tags, BPM, key and energy, and from a line about what the set is for. Every model
+that is available shows up under **Planned by** in the page and in `mixcrate planners`.
+
+- **On your computer:** start [Ollama](https://ollama.com), LM Studio or a llama.cpp server. Its
+  models are found by themselves.
+- **Claude:** `uv sync --extra web --extra ai`, then sign in:
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+- **Any other server with an OpenAI-style API:** set `planner.base_url` and `planner.model`.
+
+```bash
+mixcrate plan --planner claude --brief "Sunset rooftop, start warm, peak around track 10"
+```
+
+If a model cannot be reached or returns something unusable, MixCrate's own planner makes the set and
+says so.
+
 ## Use it from the terminal
 
 | Command | What it does |
@@ -180,7 +210,9 @@ of a recorded mix, and `--export` writes M3U8 or Rekordbox XML.
 | `mixcrate search "<artist and title>"` | Search for tracks |
 | `mixcrate analyze <folder>` | Analyze every audio file in a folder |
 | `mixcrate plan` | Order tracks into a set and explain each transition |
+| `mixcrate planners` | List what can plan a set on this computer |
 | `mixcrate library search` | Filter the library by BPM, key and energy |
+| `mixcrate library arrange` | Move saved tracks into the folder structure that is set. `--dry-run` shows the moves first |
 | `mixcrate artists import <file>` | Import artist profiles. `artists list` shows them |
 | `mixcrate download --profile <file>` | Pull a playlist, or whole catalogs, by artist profile |
 | `mixcrate config validate` | Check your settings |
@@ -301,17 +333,37 @@ requests and yt-dlp both use the configured HTTP proxy. `cookies_from_browser` a
 | `missing` | No audio found yet |
 | `failed` | Something went wrong; the reason is shown |
 
-## Folder layout
+## Folder structures
 
     MixCrate/
+      MixCrate library.csv
+      Friday Warmup/
+        Example Artist - Example Title.flac
+        Another Artist - Another Title.mp3
       playlists/Friday Warmup.m3u8
-      Example Artist/album/2024 - Example Album/
-        01-01 - Example Artist - Example Title [FLAC].flac
-        cover.jpg  metadata.json  analysis.json  playlist.m3u8
 
-Naming is a template you can change; see
-[docs/architecture.md](docs/architecture.md#folder-layout-and-naming). Lyrics found in a file's tags,
-or beside it as `.lrc`, are carried over.
+| `layout` | What you get |
+|---|---|
+| `playlist` | A folder for each playlist or album, with every track in it and nothing else. The default |
+| `artist` | Artist, then release, with covers, lyrics, track numbers and details beside the music |
+| `genre` | A folder for each genre |
+| `tempo` | Folders ten BPM wide. Names start with the BPM and key |
+| `key` | A folder for each Camelot key. Names start with the BPM |
+| `month` | A new folder every month |
+| `flat` | One folder |
+| `custom` | Your own templates, from `naming` |
+
+A track in two playlists is in both folders and takes up its space once. A folder can be dragged
+into a sampler, a drum rack or a USB stick as it is.
+
+A structure of your own is written with fields such as `{playlist}/{camelot}` and
+`{bpm:03d} {artist} - {title}`. The page shows what it makes while you type. All fields are in
+[docs/architecture.md](docs/architecture.md#folder-layout-and-naming).
+
+**Where each track came from.** Whatever the structure, `MixCrate library.csv` lists every track with
+its BPM, key, energy, length, quality, the date it was added, how it arrived, its link, the playlist it
+came with, every playlist it is in and where its file is. The date, link and playlist are also written
+into each file's tags. Lyrics found in a file's tags, or beside it as `.lrc`, are carried over.
 
 ## Settings
 
@@ -323,7 +375,9 @@ Everything lives in `mixcrate.yaml`; `examples/config.yaml` is a starting point 
 | `crate_folders` | The folders checked for songs you already have. **Folders to check** in the page sets them |
 | `quality` | `best`, `mp3-320` to convert lossless files to MP3, or `lossless` to use only lossless ones |
 | `match_threshold` | How close a file has to be to count as the same song, from 50 to 100 |
-| `naming` | The folder and file name templates |
+| `layout` | The [folder structure](#folder-structures). **Folders** in the page sets it |
+| `naming` | The folder and file name templates of a structure of your own |
+| `planner` | The Claude model, or the server and model, that can plan sets |
 | `analysis` | The analyzer to use and the BPM range to look in |
 | `crawl` | How far a page crawl goes |
 | `network` | Parallel downloads, request rate, retries and proxy |
