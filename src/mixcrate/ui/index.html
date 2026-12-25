@@ -10,6 +10,9 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3.5' fill='%23ffd21f'/%3E%3Cpath fill='%23111516' d='M3.25 5h2.2v8h-2.2zM6.9 3h2.2v8H6.9zM10.55 5h2.2v8h-2.2z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/ui/app.css">
 <script src="/ui/app.js" defer></script>
+<script src="/ui/parts.js" defer></script>
+<script src="/ui/library.js" defer></script>
+<script src="/ui/set.js" defer></script>
 </head>
 <body>
 <div class="shell">
@@ -23,7 +26,6 @@
     <button data-v="add" aria-current="page">Add music</button>
     <button data-v="library">Library</button>
     <button data-v="plan">Plan a set</button>
-    <button data-v="artists">Artists</button>
   </nav>
 </header>
 
@@ -71,6 +73,7 @@
         <div id="checks" class="checks"></div>
         <div class="dock-links">
           <button class="link" id="change">Change folder</button>
+          <button class="link" id="arrange" aria-expanded="false" aria-controls="layouts">Folder structure</button>
           <button class="link" id="choose" aria-expanded="false" aria-controls="checked">Folders to check</button>
           <button class="link" id="show">Show folder</button>
         </div>
@@ -81,6 +84,24 @@
       </button>
     </div>
     <div id="checked" class="fold" data-open="false" inert></div>
+    <!-- How the library is split into folders: ready-made structures, and one put together from pieces. -->
+    <div id="layouts" class="fold" data-open="false" inert><div class="fold-in">
+      <div class="structure">
+        <fieldset id="layout" class="picks"><legend class="sr">Folder structure</legend></fieldset>
+        <div class="shape">
+          <p id="about"></p>
+          <ul id="treeview" class="tree" aria-label="Example"></ul>
+        </div>
+        <form id="own" hidden>
+          <label>Folders<input name="folder" spellcheck="false" autocomplete="off" placeholder="{playlist}/{camelot}"></label>
+          <label>File names<input name="file" spellcheck="false" autocomplete="off" placeholder="{artist} - {title}"></label>
+          <p class="pieces" id="pieces" role="group" aria-label="Pieces to add"></p>
+          <label class="tick"><input type="checkbox" name="extras"> Keep covers, lyrics and details beside the music</label>
+          <button class="btn ink">Use this structure</button>
+        </form>
+        <p id="move" class="move" hidden><span></span><button class="btn ink" type="button">Move them</button></p>
+      </div>
+    </div></div>
     <form id="folder" hidden>
       <label class="sr" for="path">Folder path</label>
       <input id="path" required placeholder="~/Downloads/MixCrate">
@@ -92,45 +113,96 @@
 
 </section>
 
-<!-- Library: everything saved so far, filtered by text, tempo, key and energy. -->
+<!-- Library: everything saved so far. Search it, dig through it by tempo, key and energy, and play it. -->
 <section id="library" class="view" hidden>
   <h2>Library</h2>
-  <form id="filter" class="fields">
-    <label class="wide">Artist, title or release<input name="q" type="search"></label>
-    <label>BPM from<input name="bpm_min" type="number" step="any"></label>
-    <label>BPM to<input name="bpm_max" type="number" step="any"></label>
-    <label>Key<select name="key"><option value="">Any</option></select></label>
-    <label>Energy from<input name="energy_min" type="number" min="0" max="1" step="0.05"></label>
-    <label>Energy to<input name="energy_max" type="number" min="0" max="1" step="0.05"></label>
+  <form id="filter" class="dig" role="search">
+    <label class="find"><span class="sr">Artist, title or release</span>
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+      <input name="q" type="search" placeholder="Artist, title or release" autocomplete="off" spellcheck="false">
+    </label>
+    <div class="facets">
+      <div id="bpm" class="range"></div>
+      <div id="energy" class="range"></div>
+      <fieldset id="keys" class="keys"><legend>Key</legend></fieldset>
+    </div>
+    <div class="picks-row">
+      <label>Artist<select name="artist"></select></label>
+      <label>Playlist<select name="playlist"></select></label>
+      <label>Tag<select name="tag"></select></label>
+    </div>
   </form>
+  <div class="shelf">
+    <p id="found" class="caption" role="status"></p>
+    <div id="chips" class="chips"></div>
+    <div class="shelf-acts">
+      <span id="order" class="order"><label><span class="sr">Sort by</span><select></select></label>
+        <button type="button" class="more"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 5v14m-5-5 5 5 5-5"/></svg></button></span>
+      <button type="button" class="link" id="revealfolder" hidden>Show folder</button>
+      <button type="button" class="link" id="planthese">Plan a set with these</button>
+      <div id="look" class="segments" role="group" aria-label="Show as">
+        <button type="button" data-look="list" aria-pressed="true" aria-label="List"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+        <button type="button" data-look="covers" aria-pressed="false" aria-label="Covers"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg></button>
+      </div>
+    </div>
+  </div>
   <div id="tracks"></div>
+
+  <!-- Artist profiles: a file whose tags are applied to matching tracks. -->
+  <div class="aside">
+    <button type="button" class="link" id="tagging" aria-expanded="false" aria-controls="profilebox">Artist tags</button>
+    <div id="profilebox" class="fold" data-open="false" inert><div class="fold-in">
+      <form id="profiles" class="fields">
+        <label>Profile file (YAML, JSON or CSV)<input type="file" name="file" accept=".yaml,.yml,.json,.csv" required></label>
+        <button class="btn ink">Import</button>
+      </form>
+      <div id="people"></div>
+    </div></div>
+  </div>
 </section>
 
-<!-- Plan a set: order a playlist, or the whole library, along an energy curve. -->
+<!-- Plan a set: put tracks in an order that mixes, then drag them until it is right. -->
 <section id="plan" class="view" hidden>
   <h2>Plan a set</h2>
-  <form id="planner" class="fields">
-    <label class="wide">Playlist link (blank uses the whole library)<input name="playlist"></label>
-    <label>Energy<select name="curve"><option>rising</option><option>peak</option><option>wave</option><option>flat</option><option>falling</option></select></label>
-    <label>Tracks<input name="limit" type="number" min="1"></label>
-    <button class="btn ink">Plan set</button>
+  <form id="planner" class="fields plan-form">
+    <label class="from">From<select name="from"></select></label>
+    <label class="wide linked" hidden>Playlist link<input name="playlist" placeholder="https://" autocomplete="off" spellcheck="false"></label>
+    <fieldset class="curves" id="curves"><legend>Energy</legend></fieldset>
+    <label class="limit">Tracks<input name="limit" type="number" min="1" placeholder="All" inputmode="numeric"></label>
+    <label class="by">Planned by<select name="planner"><option value="mixcrate">MixCrate</option></select></label>
+    <div class="plan-go"><button class="btn ink" id="planit">Plan set</button><button type="button" class="btn quiet" id="planstop" hidden>Cancel</button></div>
+    <label class="brief" hidden>What is this set for?<textarea name="brief" rows="2" maxlength="1000" placeholder="Sunset rooftop, start with something warm, peak around track 10"></textarea>
+      <span class="help">The model reads track names, tags, BPM, key and energy.</span></label>
   </form>
+  <p id="planning" class="note-line" role="status"></p>
   <div id="set"></div>
-</section>
-
-<!-- Artists: profiles whose tags are applied to matching tracks. -->
-<section id="artists" class="view" hidden>
-  <h2>Artists</h2>
-  <form id="profiles" class="fields">
-    <label>Profile file (YAML, JSON or CSV)<input type="file" name="file" accept=".yaml,.yml,.json,.csv" required></label>
-    <button class="btn ink">Import</button>
-  </form>
-  <div id="people"></div>
 </section>
 
 <p id="say" class="sr" role="status"></p>
 </main>
+
+<!-- The player. It stays while you move between tabs. -->
+<aside id="player" class="player" aria-label="Player" hidden>
+  <div class="now">
+    <span class="cover" id="nowcover"></span>
+    <p class="now-what"><b id="nowtitle"></b><span id="nowartist"></span></p>
+  </div>
+  <div class="transport">
+    <button type="button" id="prev" aria-label="Previous track"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="solid" d="M19 5v14L8.5 12zM5 5h2.5v14H5z"/></svg></button>
+    <button type="button" id="toggle" class="big" aria-label="Play"></button>
+    <button type="button" id="next" aria-label="Next track"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path class="solid" d="M5 5v14L15.5 12zM16.5 5H19v14h-2.5z"/></svg></button>
+  </div>
+  <div class="scrub">
+    <span id="at" class="n">0:00</span>
+    <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position">
+    <span id="total" class="n"></span>
+  </div>
+  <p class="figures"><span id="nowbpm" class="n"></span><span id="nowkey" class="key"></span></p>
+  <button type="button" id="closeplayer" class="x" aria-label="Close player"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+</aside>
 </div>
+
+<div id="toast" class="toast" role="status" inert><span></span><button class="link" hidden></button></div>
 
 <!-- Covers the page while links are dragged over it. -->
 <div id="veil" aria-hidden="true"><p>Drop links</p></div>

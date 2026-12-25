@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+
+- Folder structures: by playlist, artist, genre, tempo, key or month, in one folder, or your own.
+  Playlist folders are the new default. **Move them** in the page, or `mixcrate library arrange`,
+  moves saved tracks. Pick a structure and four example tracks travel into its folders.
+- `MixCrate library.csv` lists how, when and where every track arrived, and the same is kept in each
+  file's tags.
+- A player that stays while you change tabs.
+- Library: sliders for BPM and energy, a key picker, artist, playlist and tag filters, sortable
+  columns, covers, and details for each track. The Artists tab is now part of it.
+- Plan a set: drag tracks into another order with clashes marked as they move, take tracks out, undo,
+  and save as a playlist. Plan from a playlist or from what the Library shows.
+- Set plans weigh tempo, key, energy, vocals, artists and room to blend, then improve the whole order.
+  Claude or a model on your own computer can plan a set too.
 - Download matching now rejects unrequested clean, remix, sped-up and other recording variants,
   searches ten candidates per source, and verifies the actual audio duration before filing it.
   A mislabeled upload that differs by more than five seconds is deleted and the next candidate is

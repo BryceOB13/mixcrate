@@ -109,11 +109,24 @@ class Analysis(BaseModel):
     )
 
 
+class Origin(BaseModel):
+    """How, when and where a track arrived."""
+    added: str = ""  # UTC, ISO 8601
+    how: str = ""  # downloaded | imported | indexed
+    source: str = ""  # the provider that named the track
+    link: str = ""
+    list: str = ""  # the playlist or album it first came with
+    list_link: str = ""
+    original: str = ""  # the file it was copied from
+    wanted: float | None = None  # the length the source gave, in seconds, to hold against the file
+
+
 class LibraryTrack(BaseModel):
     id: int
     path: str
     intent: TrackIntent
     analysis: Analysis | None = None
+    origin: Origin | None = None
     quality: str = ""
 
 

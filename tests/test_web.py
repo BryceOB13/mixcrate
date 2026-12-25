@@ -13,6 +13,8 @@ from mixcrate import crate as crate_module
 from mixcrate import desktop
 from mixcrate.config import load_config, save_setting
 from mixcrate.errors import ConfigError
+from mixcrate.providers.base import AUDIO_EXTS
+from mixcrate.tagging import write_tags
 from mixcrate.web import create_app
 
 PLAYLIST = "https://open.spotify.com/playlist/37i9dQZF1DXabcdefghij"
@@ -297,3 +299,85 @@ def test_find_port(monkeypatch):
 
 def test_setup_names_the_home_folder_so_paths_can_be_shown_short(client):
     assert client.get("/api/setup").json()["home"] == str(Path.home())
+
+
+# the library, the player and sets
+
+@pytest.fixture
+def crate(client, app):
+    """A library of ten analyzed tracks."""
+    # added one by one, the way downloads are
+    for p in sorted(x for x in app.cfg.crate_folders[0].iterdir() if x.suffix.lstrip(".") in AUDIO_EXTS):
+        app.pipeline.add_file(p)
+    return client.get("/api/library").json()
+
+
+def test_the_player_gets_audio_it_can_seek_in(client, crate):
+    r = client.get(f"/api/tracks/{crate[0]['id']}/audio", headers={"Range": "bytes=0-99"})
+    assert r.status_code == 206 and len(r.content) == 100 and r.headers["content-type"].startswith("audio/")
+    assert "attachment" not in r.headers.get("content-disposition", "")
+    assert client.get("/api/tracks/999999/audio").status_code == 404
+
+
+def test_covers(client, app, crate, jpeg):
+    track = app.store.by_id(crate[0]["id"])
+    write_tags(Path(track.path), track.intent, art=jpeg)
+    r = client.get(f"/api/tracks/{track.id}/cover")
+    assert r.content == jpeg and r.headers["content-type"] == "image/jpeg"
+    write_tags(Path(track.path), track.intent, art=b"<svg onload=x>")
+    assert client.get(f"/api/tracks/{track.id}/cover").status_code == 204
+    Path(track.path).unlink()
+    assert client.get(f"/api/tracks/{track.id}/cover").status_code == 204
+
+
+def test_a_plan_can_be_rearranged_and_saved(client, app, crate):
+    plan = client.post("/api/plan", json={"curve": "rising"}).json()
+    order = [s["id"] for s in plan["steps"]]
+    assert len(plan["grades"]) == len(order) and all(len(row) == len(order) for row in plan["grades"])
+    back = client.post("/api/plan/check", json={"ids": [*order[::-1], 999999]}).json()
+    assert [s["id"] for s in back["steps"]] == order[::-1] and "1 track is not in the library" in back["message"]
+    first = client.post("/api/plan/save", json={"name": "../Friday: late", "ids": order}).json()["path"]
+    assert Path(first).parent == app.cfg.library / "playlists" / "sets" and "Friday" in Path(first).name
+    lines = [x for x in Path(first).read_text().splitlines() if not x.startswith("#")]
+    assert [(Path(first).parent / x).resolve() for x in lines] == [Path(s["path"]).resolve() for s in plan["steps"]]
+    second = client.post("/api/plan/save", json={"name": "../Friday: late", "ids": order}).json()["path"]
+    assert second != first and Path(first).is_file()  # another set with the same name is kept
+    again = client.post("/api/plan/save", json={"name": "../Friday: late", "ids": order[:2], "replace": first}).json()
+    assert again["path"] == first and len(Path(first).read_text().splitlines()) < 10
+    assert client.post("/api/plan/save", json={"name": "x", "ids": []}).status_code == 400
+
+
+def test_planners(client, app, monkeypatch):
+    monkeypatch.setattr(app.advisor, "choices", lambda: [{"id": "mixcrate", "name": "MixCrate", "where": "built in"}])
+    assert client.get("/api/planners").json()[0]["id"] == "mixcrate"
+    assert client.post("/api/plan", json={"planner": "nope"}).status_code == 400
+
+
+def test_the_folder_layout_can_be_changed_and_applied(client, app, config_file, crate):
+    before = client.get("/api/setup").json()
+    assert before["layout"] == "artist" and [x["id"] for x in before["layouts"]] == [
+        "playlist", "artist", "genre", "tempo", "key", "month", "flat", "custom"]
+    r = client.post("/api/layout", json={"layout": "flat"}).json()
+    assert r["layout"] == "flat" and r["tracks"] == len(crate)
+    assert client.get("/api/library").json()[0]["path"] == crate[0]["path"]  # nothing moves until asked
+    job = finish(client, client.post("/api/arrange").json()["id"])
+    assert job["state"] == "done" and job["report"]["counts"] == {"moved": len(crate)}
+    assert all(Path(t["path"]).parent == app.cfg.library for t in client.get("/api/library").json())
+    assert client.post("/api/layout", json={"layout": "nope"}).status_code == 400
+
+
+def test_a_folder_structure_of_your_own(client, app, config_file):
+    ask = lambda **kw: client.post("/api/layout/preview", json=kw)
+    shown = ask(folder="{playlist}/{camelot}", file="{bpm:03d} {title}").json()["example"]
+    assert shown == ["Friday Warmup/8A/124 Night Bus.mp3", "Friday Warmup/9A/131 Glasshouse.mp3",
+                     "Late Room/9A/126 Slow Orbit.mp3", "Late Room/4B/128 Tidewater.mp3"]
+    assert ask(folder="", file="{title}").json()["example"][0] == "Night Bus.mp3"
+    for bad in ({"folder": "{nope}"}, {"folder": "../out"}, {"folder": "{"}, {"file": "{title:02d}"}, {"file": "{title.x}"},
+                {"file": "{0}"}, {"file": "{title!r:>9999999999}"}):
+        r = ask(**bad)
+        assert r.status_code == 400 and r.json()["error"], bad
+    r = client.post("/api/layout", json={"layout": "custom", "folder": "", "file": "{title}", "extras": False}).json()
+    assert r["layout"] == "custom" and r["note"] is None
+    kept = load_config(config_file)
+    assert kept.layout == "custom" and kept.naming.folder == "." and kept.naming.file == "{title}" and not kept.naming.extras
+    assert client.post("/api/layout", json={"layout": "artist"}).json()["layouts"][-1]["file"] == "{title}"  # still there

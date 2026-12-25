@@ -6,10 +6,10 @@ from pathlib import Path
 
 import mutagen
 from mutagen.flac import FLAC, Picture
-from mutagen.id3 import APIC, ID3, TBPM, TCON, TDRC, TIT2, TALB, TKEY, TPE1, TPE2, TPOS, TRCK, TSRC, USLT
+from mutagen.id3 import APIC, ID3, TBPM, TCON, TDRC, TIT2, TALB, TKEY, TPE1, TPE2, TPOS, TRCK, TSRC, TXXX, USLT
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 
-from .models import Analysis, TrackIntent
+from .models import Analysis, Origin, TrackIntent
 
 _MP4 = {"title": "\xa9nam", "artist": "\xa9ART", "album": "\xa9alb", "albumartist": "aART", "date": "\xa9day",
         "genre": "\xa9gen", "lyrics": "\xa9lyr"}
@@ -76,7 +76,7 @@ def read_art(path: Path) -> bytes | None:
 
 
 def write_tags(path: Path, intent: TrackIntent, analysis: Analysis | None = None, art: bytes | None = None,
-               lyrics: str | None = None) -> bool:
+               lyrics: str | None = None, origin: Origin | None = None) -> bool:
     """Set known fields. Tags we have no value for are left as they were.
 
     False means the tags were not written: the file could not be opened for tagging, or it is a kind
@@ -89,10 +89,26 @@ def write_tags(path: Path, intent: TrackIntent, analysis: Analysis | None = None
         if f.tags is None:
             f.add_tags()
         _set(f, intent, analysis, art, lyrics)
+        if origin:
+            _set_origin(f, origin)
         f.save()
     except (mutagen.MutagenError, NotImplementedError):
         return False
     return True
+
+
+def _set_origin(f, origin: Origin) -> None:
+    """Where the track came from travels inside the file, in fields that other programs leave alone."""
+    for name, value in (("SOURCE", origin.link or origin.source), ("ADDED", origin.added), ("CAME_WITH", origin.list)):
+        name = f"MIXCRATE_{name}"
+        if not value:
+            continue
+        if isinstance(f, MP4):
+            f.tags[f"----:com.apple.iTunes:{name}"] = [MP4FreeForm(value.encode())]
+        elif isinstance(f.tags, ID3):
+            f.tags.setall(f"TXXX:{name}", [TXXX(encoding=3, desc=name, text=[value])])
+        else:
+            f.tags[name] = [value]
 
 
 def _set(f, intent: TrackIntent, analysis: Analysis | None, art: bytes | None, lyrics: str | None) -> None:

@@ -15,8 +15,11 @@
  *   7. Patching the DOM   redraws that keep focus, scroll and selection
  *   8. Remembering        the list survives a reload and follows other tabs
  *   9. Events             paste, drag and drop, clicks
- *  10. Folders            where music is saved and which folders are checked
- *  11. Library, set plans and artists
+ *  10. Folders            where music is saved, how it is split up, which folders are checked
+ *  11. Tabs
+ *
+ * The other tabs have files of their own, loaded after this one: parts.js holds what
+ * they share (player, sliders, dragging), library.js and set.js the screens.
  */
 
 /* ---------- 1. Helpers ---------- */
@@ -64,6 +67,33 @@ const said = error => [error.message, error.hint].filter(Boolean).join('\n');
 
 /** Tell screen readers what just happened. */
 const say = message => { $('#say').textContent = message; };
+
+/** Run a form's action with its buttons disabled, showing any error it raises. */
+async function busy(form, action) {
+  fail();
+  // aria-disabled rather than disabled, so the button that was pressed keeps the keyboard focus.
+  if (form.dataset.busy) return;
+  form.dataset.busy = 'true';
+  const buttons = [...form.querySelectorAll('button')];
+  buttons.forEach(button => { button.ariaDisabled = 'true'; });
+  try {
+    await action();
+  } catch (error) {
+    fail(said(error));
+  } finally {
+    delete form.dataset.busy;
+    buttons.forEach(button => { button.ariaDisabled = null; });
+  }
+}
+
+/** Open or close a folding panel. What is folded away is out of reach of the keyboard too. */
+function fold(panel, button, open) {
+  panel.dataset.open = String(open);
+  panel.inert = !open;
+  button.setAttribute('aria-expanded', String(open));
+}
+
+const reveal = path => post('/api/reveal', { path }).catch(error => fail(said(error)));
 
 /* ---------- 2. Words and states ---------- */
 
@@ -375,6 +405,7 @@ async function follow(source) {
         added: (counts.imported || 0) + (counts.downloaded || 0),
         failed: counts.failed || 0,
         removed: job.report.removed,
+        folder: job.report.folder,
       };
       source.job = null;
       source.state = 'ready';
@@ -571,6 +602,7 @@ function card(source) {
     const outcome = finished && !busy
       ? `<p class="note outcome"><b>${finished.stopped ? 'Stopped. ' : ''}${finished.added ? count(finished.added, 'track') + ' downloaded.' : 'Nothing new to download.'}</b>`
         + (finished.failed ? ' ' + count(finished.failed, 'track') + ' failed.' : '')
+        + (finished.folder ? ` <button class="link" data-act="reveal" data-path="${esc(finished.folder)}">Show folder</button>` : '')
         + (finished.removed.length ? ` No longer in the source: ${esc(finished.removed.join(', '))}.` : '')
         + '</p>'
       : '';
@@ -1006,6 +1038,19 @@ function typeFolder(route) {
  * already on this computer ('check-folders' adds one, 'check-folders/remove' drops one).
  * With no path the server opens the system's folder dialog.
  */
+/** Look every link up again: what counts as "already have", or where it is, may have changed. */
+function lookAgain() {
+  era++;
+  sources.forEach(source => {
+    if (source.state === 'ready') {
+      source.finished = null;
+      source.state = 'waiting';
+    }
+  });
+  sources.forEach(drawOne);
+  pump();
+}
+
 async function useFolder(route, path) {
   if (choosing) return;
   if (!path && !setup.picker) return typeFolder(route);
@@ -1015,24 +1060,17 @@ async function useFolder(route, path) {
   try {
     const result = await post('/api/' + route, { path });
     if (result.cancelled) return;
+    if (setup.id !== result.id) newLibrary();
     setup = result;
-    era++;
     if (!$('#folder').hidden) {
       $('#folder').hidden = true;
       $(route === 'library-folder' ? '#change' : '#choose').focus();
     }
     drawBar();
+    drawLayouts();
     say(route === 'library-folder' ? `Saving to ${result.library}.` : $('#checks').textContent + '.');
     if (result.note) fail(result.note);
-    // What counts as "already have" may have changed, so every link is looked up again.
-    sources.forEach(source => {
-      if (source.state === 'ready') {
-        source.finished = null;
-        source.state = 'waiting';
-      }
-    });
-    sources.forEach(drawOne);
-    pump();
+    lookAgain();
   } catch (error) {
     if (!path) typeFolder(route);
     fail(said(error));
@@ -1047,6 +1085,7 @@ $('#change').onclick = event => {
 };
 $('#choose').onclick = () => {
   checksOpen = !checksOpen;
+  if (checksOpen) fold($('#layouts'), $('#arrange'), false);  // one panel at a time
   drawBar();
 };
 $('#checked').onclick = event => {
@@ -1071,8 +1110,305 @@ $('#bar').addEventListener('keydown', event => {
     checksOpen = false;
     drawBar();
     $('#choose').focus();
+  } else if ($('#layouts').dataset.open === 'true') {
+    fold($('#layouts'), $('#arrange'), false);
+    $('#arrange').focus();
   }
 });
+
+/* How the library is split into folders. Picking a ready-made structure uses it from the next download on. */
+
+let picked = '';     // the structure whose example is showing, which may not be in use yet
+let applying;        // waits for the arrow keys to settle on a choice
+let trialled = 0;
+let arranging = false;
+const layoutNow = () => setup.layouts?.find(layout => layout.id === setup.layout);
+
+/**
+ * Paths as the rows of a folder tree, sorted as a file browser sorts them. Folders that hold nothing but
+ * another folder share a row. A track keeps its key in every structure, so its row can travel.
+ */
+function treeRows(paths) {
+  const root = { folders: new Map(), files: [] };
+  paths.forEach((path, index) => {
+    const names = path.split('/');
+    const file = names.pop();
+    let here = root;
+    for (const name of names) {
+      if (!here.folders.has(name)) here.folders.set(name, { folders: new Map(), files: [] });
+      here = here.folders.get(name);
+    }
+    here.files.push({ key: `track ${index}`, name: file });
+  });
+  const rows = [];
+  const sorted = (list, name) => list.sort((a, b) => name(a).localeCompare(name(b), undefined, { numeric: true }));
+  const walk = (folder, path, depth) => {
+    for (let [name, inside] of sorted([...folder.folders], entry => entry[0])) {
+      while (inside.folders.size === 1 && !inside.files.length) {
+        const [[next, deeper]] = inside.folders;
+        name += ` / ${next}`;
+        inside = deeper;
+      }
+      rows.push({ key: `folder ${path}/${name}`, name, depth, folder: true });
+      walk(inside, `${path}/${name}`, depth + 1);
+    }
+    for (const file of sorted(folder.files, entry => entry.name)) rows.push({ ...file, depth });
+  };
+  walk(root, '', 0);
+  return rows;
+}
+
+const INDENT = 18;
+const TRAVEL = 'cubic-bezier(0.5, 0, 0.15, 1)';  // away gently, home softly
+let drawnTree = '';
+let pouring = { timer: 0, into: '' };  // a pile that is about to be sorted
+
+/** Show the folders some paths make. Tracks travel from where they are now, even halfway through a move. */
+function drawTree(paths, still = false) {
+  const tree = $('#treeview');
+  const wanted = JSON.stringify(paths);
+  if (wanted === drawnTree || wanted === pouring.into) return;
+  clearTimeout(pouring.timer);
+  pouring.into = '';
+  drawnTree = wanted;
+  tree.querySelectorAll('.gone').forEach(row => row.remove());
+  const before = new Map([...tree.children].map(row => [row.dataset.key, { row, box: row.getBoundingClientRect(), depth: Number(row.dataset.depth) }]));
+  const top = tree.getBoundingClientRect().top;
+  tree.getAnimations({ subtree: true }).forEach(motion => motion.cancel());
+
+  const rows = treeRows(paths).map(({ key, name, depth, folder }) => {
+    const row = before.get(key)?.row || document.createElement('li');
+    row.className = folder ? 'dir' : 'file';
+    row.dataset.key = key;
+    row.dataset.depth = depth;
+    row.style.setProperty('--d', depth);
+    row.textContent = row.title = name;
+    return row;
+  });
+  tree.replaceChildren(...rows);
+  if (still || calm.matches || !before.size || $('#layouts').dataset.open !== 'true') return;
+
+  const after = rows.map(row => row.getBoundingClientRect());
+  let track = 0;
+  let opening = 0;
+  rows.forEach((row, index) => {
+    const was = before.get(row.dataset.key);
+    const folder = row.className === 'dir';
+    if (was) {
+      const x = was.box.left - after[index].left + (was.depth - row.dataset.depth) * INDENT;
+      const y = was.box.top - after[index].top;
+      const delay = folder ? 0 : 45 * track++;
+      if (Math.abs(x) < 1 && Math.abs(y) < 1) return;
+      row.animate([{ transform: `translate(${x}px, ${y}px)` }, { transform: 'none' }], { duration: 460, delay, easing: TRAVEL, fill: 'backwards' });
+      // Lit while it travels, then back among the others.
+      if (!folder) row.animate([{ color: 'var(--accent)' }, { color: 'var(--accent)', offset: 0.7 }, {}], { duration: 900, delay, fill: 'backwards' });
+    } else {
+      const timing = { duration: 320, delay: 120 + 55 * opening++, fill: 'backwards' };
+      row.animate([{ opacity: 0, transform: 'translateX(-8px)' }, {}], { ...timing, easing: 'ease-out' });
+      row.animate([{ transform: 'scale(0.2)' }, {}], { ...timing, easing: POP, pseudoElement: '::before' });
+    }
+  });
+  // Folders nothing is in any more fade where they stood.
+  const here = new Set(rows);
+  for (const { row, box } of before.values()) {
+    if (here.has(row)) continue;
+    row.classList.add('gone');
+    row.ariaHidden = 'true';
+    row.style.top = `${box.top - top}px`;
+    tree.append(row);
+    row.animate([{}, { opacity: 0, transform: 'translateX(8px)' }], { duration: 160, easing: 'ease-in', fill: 'forwards' }).onfinish = () => row.remove();
+  }
+}
+
+/** The same tracks in one loose pile, then sorted into their folders. */
+function pourTree() {
+  if (calm.matches || pouring.into || !drawnTree) return;
+  const into = drawnTree;
+  const paths = JSON.parse(into);
+  drawTree(paths.map(path => path.split('/').pop()), true);
+  pouring = {
+    into,
+    timer: setTimeout(() => { pouring.into = ''; drawTree(paths); }, 320),
+  };
+}
+
+/** The pieces a structure of your own can use, in words. */
+const PIECES = { playlist: 'Playlist', artist: 'Artist', title: 'Title', album: 'Release', genre: 'Genre', 'bpm:03d': 'BPM',
+  tempo: 'Tempo range', camelot: 'Key', month: 'Month added', year: 'Year', source: 'Source', 'track:02d': 'Track number', quality: 'Quality' };
+
+function drawLayouts() {
+  if (!setup.layouts) return;
+  setText($('#arrange'), `Folders: ${layoutNow().name.toLowerCase()}`);
+  picked ||= setup.layout;
+  const shown = setup.layouts.find(layout => layout.id === picked);
+  const own = picked === 'custom';
+  if (!$('#layout label')) {
+    $('#layout').insertAdjacentHTML('beforeend', setup.layouts.map(({ id, name }) =>
+      `<label><input type="radio" name="layout" value="${id}"><span>${esc(name)}</span></label>`).join(''));
+    // Room for the longest example, so the panel keeps its height while structures change.
+    $('#treeview').style.setProperty('--rows', Math.max(...setup.layouts.map(layout => treeRows(layout.example).length)));
+  }
+  $(`#layout [value="${picked}"]`).checked = true;
+  let { about, example } = shown;
+  const form = $('#own');
+  if (own && form.hidden) {
+    // Until one has been written, it starts from the structure in use.
+    const fresh = setup.layout !== 'custom' && shown.folder === setup.layouts.find(layout => layout.id === 'artist').folder;
+    const base = fresh ? layoutNow() : shown;
+    example = base.example;
+    form.folder.value = base.folder === '.' ? '' : base.folder;
+    form.file.value = base.file.replace(/\.\{ext\}$/, '');
+    form.extras.checked = base.extras;
+  } else if (own && ownEdited()) {
+    example = null;  // what is being written stays on show
+  }
+  form.hidden = !own;
+  if (example) {
+    setText($('#about'), about);
+    drawTree(example);
+  }
+  offerMove();
+  if (!arranging) {
+    setText($('#move span'), `New downloads use this. ${count(setup.tracks, 'saved track')} can move into it too.`);
+    setText($('#move button'), setup.tracks === 1 ? 'Move it' : 'Move them');
+  }
+  $('#move button').setAttribute('aria-disabled', String(arranging));
+}
+
+/** Whether the form holds something other than the structure of your own that is saved. */
+function ownEdited() {
+  const form = $('#own');
+  const saved = setup.layouts.find(layout => layout.id === 'custom');
+  return form.folder.value.trim().replace(/^\/+|\/+$/g, '') !== saved.folder.replace(/^\.$/, '')
+    || form.file.value.trim().replace(/\.\{ext\}$/, '') !== saved.file.replace(/\.\{ext\}$/, '') || form.extras.checked !== saved.extras;
+}
+
+/** Moving is offered for the structure in use, so not while a different one is being written. */
+function offerMove() {
+  const own = picked === 'custom';
+  const offered = picked === setup.layout && !(own && ownEdited());
+  $('#move').hidden = !setup.tracks || (own && !offered);
+  // A ready-made structure is in use a moment after it is picked. The row keeps its place until then.
+  $('#move').classList.toggle('soon', !offered);
+}
+
+let layoutTurn = 0;  // goes up with every choice, so a late answer cannot undo a newer one
+
+async function useLayout(body) {
+  const mine = ++layoutTurn;
+  fail();
+  try {
+    setup = await post('/api/layout', body);
+    if (mine === layoutTurn) picked = setup.layout;
+    drawBar();
+    drawLayouts();
+    say(`New downloads are saved ${layoutNow().name.toLowerCase()}.`);
+    if (setup.note) fail(setup.note);
+  } catch (error) {
+    if (mine === layoutTurn && body.layout !== 'custom') {  // what was typed for a structure of your own stays
+      picked = setup.layout;
+      drawLayouts();
+    }
+    fail(said(error));
+  }
+}
+
+$('#arrange').onclick = () => {
+  const show = $('#layouts').dataset.open !== 'true';
+  checksOpen = false;
+  drawBar();
+  picked = '';
+  $('#own').hidden = true;
+  drawLayouts();
+  fold($('#layouts'), $('#arrange'), show);
+  if (show) pourTree();
+  if (show) refreshSetup();  // the number of saved tracks may have grown
+};
+async function refreshSetup() {
+  try {
+    setup = await api('/api/setup');
+    drawLayouts();
+  } catch {}
+}
+$('#layout').onchange = event => {
+  const choice = picked = event.target.value;
+  layoutTurn++;
+  drawLayouts();
+  clearTimeout(applying);
+  if (choice !== 'custom') applying = setTimeout(() => useLayout({ layout: choice }), 350);
+};
+
+/* A structure of your own shows what it makes while it is being written. */
+const ownLayout = () => ({ layout: 'custom', folder: $('#own').folder.value, file: $('#own').file.value, extras: $('#own').extras.checked });
+let writing;
+let lastField = $('#own').folder;
+$('#pieces').innerHTML = Object.entries(PIECES).map(([field, name]) => `<button type="button" class="chip" data-piece="{${field}}">${name}</button>`).join('');
+$('#own').addEventListener('focusin', event => { if (event.target.matches('input[name="folder"], input[name="file"]')) lastField = event.target; });
+$('#own').addEventListener('input', () => {
+  offerMove();
+  clearTimeout(writing);
+  writing = setTimeout(async () => {
+    const turn = ++trialled;
+    try {
+      const { example } = await post('/api/layout/preview', ownLayout());
+      if (turn !== trialled) return;
+      drawTree(example);
+      setText($('#about'), 'Folders and names put together from the pieces you choose.');
+    } catch (error) {
+      if (turn === trialled) setText($('#about'), said(error));
+    }
+  }, 200);
+});
+$('#pieces').onclick = event => {
+  const piece = event.target.closest('[data-piece]')?.dataset.piece;
+  if (!piece) return;
+  const { selectionStart: from, selectionEnd: to, value } = lastField;
+  // Pieces are kept apart: a new folder level in the folders, a dash in the names.
+  const before = value.slice(0, from);
+  const joint = !before || /[\s/\-_([]$/.test(before) ? '' : lastField.name === 'folder' ? '/' : ' - ';
+  lastField.setRangeText(joint + piece, from, to, 'end');
+  lastField.focus();
+  lastField.dispatchEvent(new Event('input', { bubbles: true }));
+};
+$('#own').onsubmit = event => {
+  event.preventDefault();
+  busy(event.target, () => useLayout(ownLayout()));
+};
+
+/** Move what is already saved into the structure in use. */
+$('#move button').onclick = async () => {
+  if (arranging) return;
+  arranging = true;
+  $('#treeview').classList.add('busy');
+  fail();
+  drawLayouts();
+  setText($('#move button'), 'Moving…');
+  try {
+    const { id } = await post('/api/arrange', {});
+    let job;
+    do {
+      await pause(300);
+      job = await api('/api/jobs/' + id);
+      const done = job.items.filter(item => item.status !== 'working').length;
+      setText($('#move span'), job.queued ? 'Waiting for the downloads to finish.' : `${done} of ${count(setup.tracks, 'track')} checked.`);
+    } while (job.state === 'running');
+    if (job.state !== 'done') throw Object.assign(Error(job.error || 'Moving was stopped.'), { hint: job.hint });
+    const { moved = 0, failed = 0 } = job.report.counts;
+    notice(moved ? `${count(moved, 'track')} moved. Playlists point to the new places.` : 'Every track is in place already.',
+      { label: 'Show folder', run: () => $('#show').click() });
+    if (moved) {
+      pourTree();
+      lookAgain();
+    }
+    if (failed) fail(`${count(failed, 'track')} could not be moved:\n${job.report.results.filter(result => result.status === 'failed').map(result => `${result.label}: ${result.detail}`).join('\n')}`);
+  } catch (error) {
+    fail(said(error));
+  } finally {
+    arranging = false;
+    $('#treeview').classList.remove('busy');
+    drawLayouts();
+  }
+};
 
 $('#show').onclick = () => {
   fail();
@@ -1089,205 +1425,24 @@ addEventListener('resize', () => {
   resized = setTimeout(() => sources.forEach(drawOne), 150);
 });
 
-/* ---------- 11. Library, set plans and artists ---------- */
+/* ---------- 11. Tabs ---------- */
 
-const table = (heads, rows, name = '') =>
-  `<div class="table ${name}"><table><thead><tr>${heads.map(head => `<th>${head}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;
+/** What each tab does when it is opened. The files after this one add theirs. */
+const opened = {
+  add() { sources.forEach(drawOne); },  // strips are sized to the page, which had no width while hidden
+};
 
-/** Run a form's action with its buttons disabled, showing any error it raises. */
-async function busy(form, action) {
+function open(view) {
   fail();
-  // aria-disabled rather than disabled, so the button that was pressed keeps the keyboard focus.
-  const buttons = [...form.querySelectorAll('button')];
-  if (buttons.some(button => button.ariaDisabled === 'true')) return;
-  buttons.forEach(button => { button.ariaDisabled = 'true'; });
-  try {
-    await action();
-  } catch (error) {
-    fail(said(error));
-  } finally {
-    buttons.forEach(button => { button.ariaDisabled = null; });
-  }
+  document.querySelectorAll('.view').forEach(section => { section.hidden = section.id !== view; });
+  document.querySelectorAll('#nav button').forEach(button =>
+    (button.dataset.v === view ? button.setAttribute('aria-current', 'page') : button.removeAttribute('aria-current')));
+  opened[view]?.();
 }
 
 $('#nav').onclick = event => {
   const tab = event.target.closest('[data-v]');
-  if (!tab) return;
-  const view = tab.dataset.v;
-  fail();
-  document.querySelectorAll('.view').forEach(section => { section.hidden = section.id !== view; });
-  document.querySelectorAll('#nav button').forEach(button =>
-    (button === tab ? button.setAttribute('aria-current', 'page') : button.removeAttribute('aria-current')));
-  if (view === 'add') sources.forEach(drawOne);  // strips are sized to the page, which had no width while hidden
-  if (view === 'library') load();
-  if (view === 'artists') people();
-};
-
-/** 0.109 -> "0.11", and nothing at all for a track that has not been analysed. */
-const fixed = (value, digits) => (value == null ? '' : Number(value).toFixed(digits));
-
-/** Energy from 0 to 1, as a small level meter beside the number. */
-const meter = energy => (energy == null ? '' : `<span class="meter" style="--v:${Number(energy) || 0}"></span>${esc(energy)}`);
-
-const trackCell = track => `<td class="track"><b>${esc(track.title)}</b><span class="by">${esc(track.artist)}</span></td>`;
-
-/* data-l names a figure where the column headings are hidden, on narrow screens. */
-function libraryRow(track) {
-  return '<tr>'
-    + trackCell(track)
-    + `<td class="release" data-l="Release">${esc(track.album)}</td>`
-    + `<td class="n" data-l="BPM">${esc(track.bpm)}</td>`
-    + `<td class="n" data-l="Key"><span class="key">${esc(track.camelot)}</span> <span class="dim">${esc(track.key)}</span></td>`
-    + `<td class="n" data-l="Energy">${meter(track.energy)}</td>`
-    + `<td class="n dim file" data-l="File">${esc(track.quality)}</td>`
-    + `<td class="get"><a class="link" href="/api/tracks/${track.id}/file" download aria-label="Download ${esc(track.title)}">Download</a></td>`
-    + '</tr>';
-}
-
-function planRow(step) {
-  return '<tr>'
-    + `<td class="n dim pos">${step.position}</td>`
-    + trackCell(step)
-    + `<td class="n" data-l="BPM">${esc(step.bpm)}</td>`
-    + `<td class="n" data-l="Key"><span class="key">${esc(step.camelot)}</span></td>`
-    + `<td class="n" data-l="Energy">${meter(step.energy)}</td>`
-    + `<td class="dim why">${esc(String(step.rationale ?? '').replaceAll('->', '→'))}</td>`
-    + '</tr>';
-}
-
-/** The planned set as a crate: one spine per track in play order, as tall as its energy. */
-function planStrip(steps) {
-  // Heights run from the set's quietest track to its loudest, so the shape of the set is easy to see.
-  const levels = steps.map(step => Number(step.energy) || 0);
-  const low = Math.min(...levels);
-  const span = Math.max(...levels) - low;
-  const height = level => (span < 0.02 ? 0.6 : 0.22 + 0.78 * (level - low) / span).toFixed(2);
-  const roomy = ($('#set').clientWidth - 30) / steps.length >= ROOMY;
-  const spines = steps.map((step, index) =>
-    `<i class="have" style="--h:${height(levels[index])}">${roomy ? `<b>${esc(step.title)}</b>` : ''}</i>`).join('');
-  return `<div class="tray plan-strip${roomy ? ' roomy' : ''}" aria-hidden="true">`
-    + `<div class="crate">${spines}</div><div class="ruler">${ruler(steps.length, roomy ? 1 : 5)}</div></div>`
-    + `<p class="readout" aria-hidden="true"><span class="what">${PLAN_READOUT}</span><span class="scale">Taller = more energy</span></p>`;
-}
-
-let asked = 0;  // library searches sent, so a slow early reply never replaces a later one
-
-/** Fill the Library table from the filter form. */
-async function load() {
-  const turn = ++asked;
-  const query = new URLSearchParams([...new FormData($('#filter'))].filter(([, value]) => value));
-  try {
-    const tracks = await api('/api/library?' + query);
-    if (turn !== asked) return;
-    fail();
-    $('#tracks').innerHTML = tracks.length
-      ? `<p class="caption count">${count(tracks.length, 'track')}</p>`
-        + table(['Track', 'Release', 'BPM', 'Key', 'Energy', 'File', ''], tracks.map(libraryRow), 'library')
-      : `<p class="empty">${query.size ? 'No tracks match.' : 'Your library is empty. Paste a link under Add music to start it.'}</p>`;
-  } catch (error) {
-    fail(said(error));
-  }
-}
-
-let timer;
-$('#filter').oninput = () => {
-  clearTimeout(timer);
-  timer = setTimeout(load, 200);
-};
-$('#filter').onsubmit = event => {
-  event.preventDefault();
-  load();
-};
-for (let number = 1; number <= 12; number++) {
-  for (const mode of 'AB') $('#filter').key.add(new Option(number + mode));  // Camelot codes, 1A to 12B
-}
-
-$('#planner').onsubmit = event => {
-  event.preventDefault();
-  const form = event.target;
-  busy(form, async () => {
-    const plan = await post('/api/plan', {
-      playlist: form.playlist.value,
-      curve: form.curve.value,
-      limit: +form.limit.value || null,
-    });
-    planned = plan.steps;
-    $('#set').innerHTML = (plan.steps.length ? planStrip(plan.steps) : '')
-      + table(['', 'Track', 'BPM', 'Key', 'Energy', 'Why here'], plan.steps.map(planRow), 'plan')
-      + (plan.skipped.length ? `<p class="dim">Not included: ${esc(plan.skipped.join(', '))}</p>` : '');
-    say(`Set planned, ${count(plan.steps.length, 'track')}.`);
-  });
-};
-
-/* Pointing at a spine of the planned set names that track and marks its row. Pointing at a row lifts its spine. */
-let planned = [];
-const PLAN_READOUT = 'Energy across the set';
-
-function planPeek(index) {
-  const what = $('#set .readout .what');
-  if (!what) return;
-  document.querySelectorAll('#set .plan-strip .crate i').forEach((spine, n) => spine.classList.toggle('peek', n === index));
-  document.querySelectorAll('#set tbody tr').forEach((row, n) => row.classList.toggle('peek', n === index));
-  const step = planned[index];
-  what.innerHTML = step
-    ? `<span class="n">${String(index + 1).padStart(2, '0')}</span> <b>${esc(step.title)}</b> ${esc(step.artist)}`
-      + ` <span class="n">${fixed(step.bpm, 1)} BPM</span> <span class="n">${esc(step.camelot)}</span>`
-    : PLAN_READOUT;
-}
-
-$('#set').addEventListener('pointerover', event => {
-  const mark = event.target.closest('.plan-strip .crate i, tbody tr');
-  if (mark) return planPeek([...mark.parentNode.children].indexOf(mark));
-  if (!event.target.closest('.plan-strip .crate')) planPeek(-1);  // between two spines, keep the last one
-});
-$('#set').addEventListener('pointerleave', () => planPeek(-1));
-
-/* The energy shapes a set can follow: how far through the set (0 to 1) to how much energy (0 to 1). */
-const SHAPES = {
-  rising: x => x,
-  falling: x => 1 - x,
-  flat: () => 0.5,
-  peak: x => (x < 0.7 ? x / 0.7 : 1 - (x - 0.7) / 0.6),
-  wave: x => 0.5 + 0.5 * Math.sin(2 * Math.PI * (1.5 * x - 0.25)),
-};
-const SHAPE_SPINES = 64;
-
-/** Until a set is planned, an empty crate stands in the shape the Energy choice asks for. */
-function planShape() {
-  const shape = SHAPES[$('#planner').curve.value] || SHAPES.rising;
-  const height = index => (0.16 + 0.84 * shape(index / (SHAPE_SPINES - 1))).toFixed(2);
-  const spines = document.querySelectorAll('#set .crate.ghost i');
-  if (spines.length) return spines.forEach((spine, index) => spine.style.setProperty('--h', height(index)));  // glide to the new shape
-  $('#set').innerHTML = '<div class="empty-crate shape" aria-hidden="true">'
-    + `<div class="tray"><div class="crate ghost">${Array.from({ length: SHAPE_SPINES }, (_, index) => `<i style="--i:${index};--h:${height(index)}"></i>`).join('')}</div>`
-    + `<div class="ruler">${ruler(SHAPE_SPINES)}</div></div>`
-    + '<div class="guide"><p class="caption">Your set follows this shape, with keys and tempos that mix.</p>'
-    + '<p class="caption">Taller = more energy</p></div></div>';
-}
-
-/* Choosing another energy reshapes the empty crate. A planned set stays as it is until it is planned again. */
-$('#planner').curve.addEventListener('change', () => { if ($('#set .crate.ghost')) planShape(); });
-
-async function people() {
-  try {
-    const artists = await api('/api/artists');
-    $('#people').innerHTML = artists.length
-      ? table(['Artist', 'Tags', 'Priority'], artists.map(artist =>
-          `<tr><td>${esc(artist.artist_name)}</td><td>${esc(artist.tags.join(', '))}</td><td class="n">${artist.priority}</td></tr>`))
-      : '<p class="empty">No artists imported yet.</p>';
-  } catch (error) {
-    fail(said(error));
-  }
-}
-
-$('#profiles').onsubmit = event => {
-  event.preventDefault();
-  busy(event.target, async () => {
-    await api('/api/profiles', { method: 'POST', body: new FormData(event.target) });
-    event.target.reset();
-    await people();
-    say('Artists imported.');
-  });
+  if (tab) open(tab.dataset.v);
 };
 
 /* ---------- Start ---------- */
@@ -1302,11 +1457,11 @@ if (!CSS.supports('field-sizing', 'content')) {
 
 $('#empty .crate').innerHTML = Array.from({ length: 60 }, (_, index) => `<i style="--h:${ghostHeight(index)}"></i>`).join('');
 $('#empty .ruler').innerHTML = ruler(60);
-planShape();
 
 api('/api/setup')
   .then(result => {
     setup = result;
+    drawLayouts();
     $('#show').textContent = result.picker ? 'Show in Finder' : 'Show folder';
   })
   .catch(error => fail(said(error)))
