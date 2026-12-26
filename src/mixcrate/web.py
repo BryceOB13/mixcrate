@@ -428,6 +428,11 @@ def create_app(mix: App, config_file: Path | None = None) -> FastAPI:
                               "folder": str(folder) if folder and folder.is_dir() else None})
         return found
 
+    @api.get("/api/missing")
+    def missing():
+        """Songs on those lists that are not in the library, with what happened the last time."""
+        return mix.missing()
+
     @api.post("/api/plan")
     def plan(req: PlanRequest):
         return shown(mix.plan(req.playlist or None, req.curve, req.limit, planner=req.planner, brief=req.brief, ids=req.ids))

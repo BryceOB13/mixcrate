@@ -69,6 +69,7 @@ of the page, tagged and analyzed.
 **Library.** Everything you have, as a list or as covers. Drag the BPM and energy sliders, pick keys,
 or filter by artist, playlist or tag. Click a track to play it; the player stays while you change
 tabs. Open a track's details to see when it was added, where it came from and which playlists it is in.
+Songs from your playlists that are not here yet are listed at the top, each with the reason.
 
 **Plan a set.** Orders a playlist, your filtered tracks or the whole library along an energy curve
 and says why each track follows the one before it. Drag a spine or a row to change the order. Key

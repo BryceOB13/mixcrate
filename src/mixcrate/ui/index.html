@@ -146,6 +146,15 @@
       </div>
     </div>
   </div>
+  <!-- Songs on a playlist that have no file yet, and why. -->
+  <div id="missing" class="lacking" hidden>
+    <button type="button" class="link" id="lacking" aria-expanded="false" aria-controls="missingbox"></button>
+    <div id="missingbox" class="fold" data-open="false" inert><div class="fold-in">
+      <div class="lacking-head"><div id="whys" class="chips" role="group" aria-label="Show"></div>
+        <button type="button" class="link" id="copymissing">Copy list</button></div>
+      <div id="missinglist"></div>
+    </div></div>
+  </div>
   <div id="tracks"></div>
 
   <!-- Artist profiles: a file whose tags are applied to matching tracks. -->

@@ -8,11 +8,11 @@ import httpx
 from .advisor import BUILT_IN, Advisor
 from .analysis import Analyzer, TagModel
 from .config import Config
-from .crate import Crate
+from .crate import Crate, intent_from_file
 from .errors import MixCrateError
 from .exports import rekordbox_xml
 from .http import Http
-from .matching import best
+from .matching import best, slug
 from .models import LibraryTrack, Resolved
 from .organizer import LibraryOrganizer, write_atomic
 from .pipeline import Pipeline
@@ -69,6 +69,17 @@ class App:
 
     def artist_tags(self) -> dict[str, list[str]]:
         return {a["artist_name"].lower(): a["tags"] for a in self.store.artists() if a["tags"]}
+
+    def missing(self) -> list[dict]:
+        """Songs on the lists pulled so far that are not here. Lists pulled before outcomes were kept say nothing
+        about songs found in the checked folders, so those are looked up by name among the files seen there."""
+        songs = self.store.missing()
+        if not any(s["status"] == "unknown" for s in songs):
+            return songs
+        seen: dict[str, list[Path]] = {}
+        for path, tags in self.store.crate_files():
+            seen.setdefault(slug(intent_from_file(path, tags).label), []).append(path)
+        return [s for s in songs if s["status"] != "unknown" or not any(p.is_file() for p in seen.get(slug(s["label"]), []))]
 
     def tracks_for(self, resolved: Resolved) -> tuple[list[LibraryTrack], list[str]]:
         """Library tracks for a playlist or setlist, and labels of those not in the library."""

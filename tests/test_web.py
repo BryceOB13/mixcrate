@@ -13,6 +13,7 @@ from mixcrate import crate as crate_module
 from mixcrate import desktop
 from mixcrate.config import load_config, save_setting
 from mixcrate.errors import ConfigError
+from mixcrate.models import TrackIntent
 from mixcrate.providers.base import AUDIO_EXTS
 from mixcrate.tagging import write_tags
 from mixcrate.web import create_app
@@ -381,3 +382,10 @@ def test_a_folder_structure_of_your_own(client, app, config_file):
     kept = load_config(config_file)
     assert kept.layout == "custom" and kept.naming.folder == "." and kept.naming.file == "{title}" and not kept.naming.extras
     assert client.post("/api/layout", json={"layout": "artist"}).json()["layouts"][-1]["file"] == "{title}"  # still there
+
+
+def test_missing_songs_are_listed(client, app):
+    app.store.update_collection("demo:list", "Friday Warmup", "", [intent := TrackIntent(
+        source_platform="demo", platform_id="1", title="Song One", primary_artist="Artist One", all_artists=["Artist One"])])
+    [only] = client.get("/api/missing").json()
+    assert only["label"] == intent.label and only["status"] == "unknown" and only["lists"][0]["title"] == "Friday Warmup"

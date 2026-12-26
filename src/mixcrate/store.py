@@ -23,6 +23,9 @@ CREATE TABLE IF NOT EXISTS collections(key TEXT PRIMARY KEY, title TEXT, url TEX
 CREATE TABLE IF NOT EXISTS collection_items(
   collection TEXT NOT NULL, key TEXT NOT NULL, position INTEGER, label TEXT, removed INTEGER DEFAULT 0,
   PRIMARY KEY(collection, key));
+CREATE TABLE IF NOT EXISTS outcomes(
+  collection TEXT NOT NULL, key TEXT NOT NULL, title TEXT, label TEXT, link TEXT, isrc TEXT,
+  status TEXT NOT NULL, detail TEXT, at TEXT, PRIMARY KEY(collection, key));
 CREATE TABLE IF NOT EXISTS origins(
   track_id INTEGER PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS folders(collection TEXT PRIMARY KEY, name TEXT NOT NULL);
@@ -225,11 +228,74 @@ class Store:
                             "title=excluded.title, url=excluded.url", (key, title, url))
             if not partial:
                 self.db.execute("UPDATE collection_items SET removed=1 WHERE collection=?", (key,))
+                for r in self.db.execute("SELECT key FROM outcomes WHERE collection=?", (key,)).fetchall():
+                    if r["key"] not in now:
+                        self.db.execute("DELETE FROM outcomes WHERE collection=? AND key=?", (key, r["key"]))
             for n, i in enumerate(now.values(), 1):
                 self.db.execute("INSERT OR REPLACE INTO collection_items VALUES(?,?,?,?,0)", (key, i.key, n, i.label))
             removed = [] if partial else [r["key"] for r in self.db.execute(
                 "SELECT key FROM collection_items WHERE collection=? AND removed=1", (key,))]
         return [i.label for k, i in now.items() if k not in old], removed
+
+    def save_outcome(self, collection: str, title: str, i: TrackIntent, status: str, detail: str, at: str) -> None:
+        """Remember how a song that is not in the library ended up, as soon as it is known."""
+        self._do("INSERT OR REPLACE INTO outcomes VALUES(?,?,?,?,?,?,?,?,?)", collection, i.key, title, i.label,
+                 i.source_url, norm_isrc(i.isrc) or None, status, detail, at)
+
+    def clear_outcome(self, key: str) -> None:
+        """A song that was saved has no reason left on any list."""
+        self._do("DELETE FROM outcomes WHERE key=?", key)
+
+    def linked_from(self, path: str) -> str:
+        """The file a link in a playlist folder leads to, or `path` itself. The link goes when folders change."""
+        rows = self._all("SELECT source FROM also WHERE path=? AND track_id IS NULL", path)
+        return rows[0]["source"] if rows else path
+
+    def crate_files(self) -> list[tuple[Path, dict]]:
+        """Every file seen in the checked folders, with its tags as they were read then."""
+        return [(Path(r["path"]), json.loads(r["tags"])) for r in self._all("SELECT path, tags FROM crate")]
+
+    def missing(self) -> list[dict]:
+        """Songs on the lists pulled so far that have no file, each once, with the last reason known.
+
+        It is worked out from what is there now, so a song leaves by itself once it is saved, whichever link
+        brought it, and comes back if its file is deleted.
+        """
+        with self.lock:
+            spare: dict[int, list[str]] = {}
+            near = set()  # songs in another folder on this computer
+            for r in self.db.execute("SELECT path, track_id, key FROM also"):
+                if r["track_id"] is not None:
+                    spare.setdefault(r["track_id"], []).append(r["path"])
+                elif Path(r["path"]).is_file():
+                    near.add(r["key"])
+            tracks = self.db.execute("SELECT id, path, isrc FROM tracks").fetchall()
+            archive = {r["key"]: r["track_id"] for r in self.db.execute("SELECT key, track_id FROM archive")}
+            rows = self.db.execute(
+                "SELECT c.collection, c.key, l.title, c.label, o.link, o.isrc, o.status, o.detail, o.at "
+                "FROM collection_items c JOIN collections l ON l.key=c.collection "
+                "LEFT JOIN outcomes o ON o.collection=c.collection AND o.key=c.key WHERE c.removed=0 "
+                "ORDER BY l.rowid, c.position").fetchall()
+            # A pull that was stopped has not recorded its list yet, only how each song went.
+            rows += self.db.execute(
+                "SELECT * FROM outcomes o WHERE NOT EXISTS (SELECT 1 FROM collection_items c "
+                "WHERE c.collection=o.collection AND c.key=o.key) ORDER BY o.rowid").fetchall()
+        here = {r["id"] for r in tracks if any(Path(p).is_file() for p in (r["path"], *spare.get(r["id"], [])))}
+        codes = {r["isrc"] for r in tracks if r["isrc"] and r["id"] in here}
+        near |= {r["key"] for r in rows if r["status"] == "owned" and Path(r["detail"]).is_file()}
+        found: dict[str, dict] = {}
+        for r in rows:
+            if archive.get(r["key"]) in here or r["isrc"] in codes or r["key"] in near:
+                continue
+            status, reason = r["status"], r["detail"] or ""
+            if status not in ("missing", "failed"):
+                status, reason = "gone" if status or r["key"] in archive else "unknown", ""
+            song = found.setdefault(r["key"], {"key": r["key"], "label": r["label"], "lists": [], "status": status,
+                                               "reason": reason, "at": r["at"], "link": r["link"]})
+            song["lists"].append({"key": r["collection"], "title": r["title"] or ""})
+            if (r["at"] or "") > (song["at"] or ""):
+                song |= {"status": status, "reason": reason, "at": r["at"], "link": r["link"]}
+        return list(found.values())
 
     def item_label(self, collection: str, key: str) -> str:
         rows = self._all("SELECT label FROM collection_items WHERE collection=? AND key=?", collection, key)

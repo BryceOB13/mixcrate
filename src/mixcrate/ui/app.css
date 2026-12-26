@@ -1208,6 +1208,21 @@ th[aria-sort="descending"] svg { transform: rotate(180deg); }
 .blank p { margin: 0; }
 
 .aside { margin-top: 26px; }
+
+/* Songs on a playlist that are not here yet. */
+.lacking { margin: 0 2px 16px; }
+.lacking .fold { margin: 0 -5px; }
+.lacking .fold-in { padding: 0 5px; }
+.lacking-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 10px 0; }
+.lacking-head .link { margin-left: auto; }
+.lacking .chip[aria-pressed="true"] { border-color: var(--ink); background: var(--ink); color: var(--bg); }
+.missing td { font-size: 13.5px; }
+.missing .song { min-width: 200px; }
+.missing .song b { font-weight: 600; }
+.missing .song a { margin-left: 6px; color: var(--dim); white-space: nowrap; }
+.missing .reason { overflow-wrap: anywhere; }
+.missing .reason b { margin-right: 6px; white-space: nowrap; }
+.missing .reason span { color: var(--dim); }
 #profilebox .fields { margin: 14px 0; padding: 3px; }
 #people { padding: 0 3px 3px; font-size: 14px; }
 #people p { margin: 0; }
@@ -1354,6 +1369,8 @@ th[aria-sort="descending"] svg { transform: rotate(180deg); }
   .details td { padding: 2px 14px 14px; }
   .details dl { grid-template-columns: minmax(0, 1fr); }
   .order { display: flex; }
+  .missing tr { display: block; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .missing td, .missing td:first-child, .missing td:last-child { display: block; min-width: 0; padding: 1px 0; border: 0; }
 }
 
 @media (max-width: 860px) {

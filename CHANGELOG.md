@@ -10,6 +10,8 @@
 - A player that stays while you change tabs.
 - Library: sliders for BPM and energy, a key picker, artist, playlist and tag filters, sortable
   columns, covers, and details for each track. The Artists tab is now part of it.
+- The Library lists the songs on your playlists that are missing, with the reason and the date of the last
+  try. Reasons are kept as each song finishes, and a song leaves the list once it is saved.
 - Plan a set: drag tracks into another order with clashes marked as they move, take tracks out, undo,
   and save as a playlist. Plan from a playlist or from what the Library shows.
 - Set plans weigh tempo, key, energy, vocals, artists and room to blend, then improve the whole order.

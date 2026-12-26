@@ -153,6 +153,8 @@ class Pipeline:
                 except Exception as e:  # one bad track costs one track; the rest of the pull carries on
                     log.exception("Unexpected error while adding %s (%s)", i.label, i.key)
                     r = Result(key=i.key, label=i.label, status="failed", detail=unexpected(e))
+            if not dry_run and resolved.kind != "search":
+                self._note(resolved, i, r)
             on_event(Event(kind="done", key=i.key, label=i.label, status=r.status, detail=r.detail))
             return r
 
@@ -195,6 +197,17 @@ class Pipeline:
             report.playlist = str(path)
         self._catalog(report)
         return report
+
+    def _note(self, resolved: Resolved, i: TrackIntent, r: Result) -> None:
+        """Keep a song's outcome at once, so the reason is still there if this pull is stopped or closed."""
+        try:
+            if r.status in ("missing", "failed", "owned"):
+                detail = self.store.linked_from(r.detail) if r.status == "owned" else r.detail
+                self.store.save_outcome(resolved.key, resolved.title, i, r.status, detail, origins.stamp())
+            else:
+                self.store.clear_outcome(i.key)
+        except sqlite3.Error:
+            log.warning("Could not note how %s went", i.label, exc_info=True)
 
     def _catalog(self, report: Report) -> None:
         """Bring the spreadsheet of everything in the library up to date."""

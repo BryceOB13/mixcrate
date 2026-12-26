@@ -187,7 +187,8 @@ function newLibrary() {
   checking++;
   Object.assign(crateSet, { steps: [], index: {}, grades: [], title: '', path: null, saved: '', past: [], skipped: [], picked: null });
   try { delete localStorage.mixcrateSet; } catch {}
-  Object.assign(library, { tracks: [], lists: [], shown: [], ready: false });
+  Object.assign(library, { tracks: [], lists: [], shown: [], ready: false, missing: [], short: [], why: '', allMissing: false });
+  $('#missing').hidden = true;
   player.queue = [];
   player.close();
   drawSet();

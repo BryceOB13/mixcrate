@@ -14,6 +14,10 @@ const library = {
   all: false,           // "Show all" was pressed
   open: new Set(),      // tracks whose details are showing
   ready: false,
+  missing: [],          // songs on those playlists with no file: { label, lists, status, reason, at, link }
+  why: '',              // the one kind of reason being shown
+  allMissing: false,
+  short: [],            // playlists with too little saved to be in `lists`, so they can be picked too
 };
 const FIRST_ROWS = 200;
 
@@ -104,7 +108,7 @@ function filters() {
   }
   return found;
 }
-const chosenList = () => library.lists.find(list => list.key === filterForm.playlist.value);
+const chosenList = () => [...library.lists, ...library.short].find(list => list.key === filterForm.playlist.value);
 
 /** Fill a dropdown with what there is, most tracks first, keeping what was chosen. */
 function fill(select, none, options) {
@@ -201,6 +205,7 @@ function drawLibrary() {
     ? `<p class="rest"><button type="button" class="btn" data-all>Show all ${shown.length}</button></p>` : '';
   $('#library').dataset.look = library.look;
   if (!library.ready) return;
+  drawMissing();
   $('#tracks').innerHTML = !tracks.length
     ? '<div class="blank"><p>Nothing here yet.</p><button type="button" class="btn ink" data-add>Add music</button></div>'
     : !shown.length
@@ -212,6 +217,78 @@ function drawLibrary() {
   player.mark();
 }
 
+/* ---------- Missing ---------- */
+
+const WHY = {
+  missing: ['Not found', ''],
+  failed: ['Failed', ''],
+  gone: ['File gone', 'It was saved before, and its file is not there now.'],
+  unknown: ['No reason kept', 'It is not in the library. The next try will keep the reason.'],
+};
+const reasonOf = song => song.reason || WHY[song.status][1];
+
+/** The missing songs that the search box and the playlist filter leave. */
+function missingHere() {
+  if (!library.tracks.length) return library.missing;  // the filters are hidden too
+  const words = plain(filterForm.q.value).split(/\s+/).filter(Boolean);
+  const list = filterForm.playlist.value;
+  return library.missing.filter(song => words.every(word => plain(song.label).includes(word))
+    && (!list || song.lists.some(({ key }) => key === list)));
+}
+const missingShown = () => missingHere().filter(song => !library.why || song.status === library.why);
+
+function drawMissing() {
+  const here = missingHere();
+  $('#missing').hidden = !here.length;
+  if (!here.length) return;
+  setText($('#lacking'), `${count(here.length, 'song')} missing`);
+  const kinds = Object.keys(WHY).map(kind => [kind, here.filter(song => song.status === kind).length]).filter(([, total]) => total);
+  if (!kinds.some(([kind]) => kind === library.why)) library.why = '';
+  $('#whys').innerHTML = kinds.length < 2 ? '' : kinds.map(([kind, total]) =>
+    `<button type="button" class="chip" data-why="${kind}" aria-pressed="${library.why === kind}">${WHY[kind][0]} ${total}</button>`).join('');
+  const shown = missingShown();
+  const part = library.allMissing ? shown : shown.slice(0, FIRST_ROWS);
+  $('#missinglist').innerHTML = `<div class="table missing"><table><thead><tr><th>Song</th><th>Playlist</th><th>What happened</th><th>Last try</th></tr></thead><tbody>${
+    part.map(song => {
+      const link = web(song.link);
+      return `<tr><td class="song"><b>${esc(song.label)}</b>${link ? ` <a href="${link}" target="_blank" rel="noreferrer" aria-label="Open link for ${esc(song.label)}">Open link</a>` : ''}</td>`
+        + `<td class="dim">${esc(song.lists.map(list => list.title).join(', '))}</td>`
+        + `<td class="reason"><b class="${song.status}">${WHY[song.status][0]}</b> <span>${esc(tidy(reasonOf(song)))}</span></td>`
+        + `<td class="n dim">${dated(DAY, song.at)}</td></tr>`;
+    }).join('')}</tbody></table></div>${
+    shown.length > part.length ? `<p class="rest"><button type="button" class="btn" data-allmissing>Show all ${shown.length}</button></p>` : ''}`;
+}
+
+$('#lacking').onclick = () => fold($('#missingbox'), $('#lacking'), $('#missingbox').dataset.open !== 'true');
+$('#whys').onclick = event => {
+  const kind = event.target.closest('[data-why]')?.dataset.why;
+  if (!kind) return;
+  library.why = library.why === kind ? '' : kind;
+  drawMissing();
+  $(`#whys [data-why="${kind}"]`).focus();
+};
+$('#missinglist').onclick = event => {
+  if (!event.target.closest('[data-allmissing]')) return;
+  const first = document.querySelectorAll('#missinglist tbody tr').length;
+  library.allMissing = true;
+  drawMissing();
+  const next = document.querySelectorAll('#missinglist tbody tr')[first];
+  if (!next) return;
+  next.tabIndex = -1;
+  next.focus({ preventScroll: true });
+};
+$('#copymissing').onclick = async () => {
+  const shown = missingShown();
+  const lines = shown.map(song => [song.label, song.lists.map(list => list.title).join(', '), WHY[song.status][0], reasonOf(song), song.link || '']
+    .map(cell => String(cell).replace(/\s+/g, ' ')).join('\t'));
+  try {
+    await navigator.clipboard.writeText(['Song\tPlaylist\tWhat happened\tReason\tLink', ...lines].join('\n'));
+    toast(`${count(shown.length, 'song')} copied.`);
+  } catch {
+    fail('The browser did not allow copying.');
+  }
+};
+
 /* ---------- Loading ---------- */
 
 let asked = 0;  // loads begun, so a slow early reply never replaces a later one
@@ -219,17 +296,22 @@ let asked = 0;  // loads begun, so a slow early reply never replaces a later one
 async function loadLibrary() {
   const turn = ++asked;
   try {
-    const [tracks, lists] = await Promise.all([api('/api/library'), api('/api/playlists')]);
+    const [tracks, lists, missing] = await Promise.all([api('/api/library'), api('/api/playlists'), api('/api/missing')]);
     if (turn !== asked) return;
     for (const track of tracks) {
       track.text = plain([track.title, ...artistsOf(track), track.album, track.genre, ...track.tags].join(' '));
     }
-    Object.assign(library, { tracks, lists, ready: true });
+    const short = new Map();
+    for (const list of missing.flatMap(song => song.lists)) {
+      if (lists.some(({ key }) => key === list.key)) continue;
+      short.set(list.key, { ...list, ids: [], total: (short.get(list.key)?.total || 0) + 1 });
+    }
+    Object.assign(library, { tracks, lists, missing, short: [...short.values()].filter(list => list.total > 1), ready: true });
     bpmRange.values(tracks.map(track => track.bpm));
     energyRange.values(tracks.map(track => track.energy));
     fill(filterForm.artist, 'All artists', totals(tracks.map(artistsOf)));
     fill(filterForm.tag, 'All tags', totals(tracks.map(track => track.tags)));
-    fill(filterForm.playlist, 'All playlists', lists.map(list => [list.key, list.title, list.ids.length]));
+    fill(filterForm.playlist, 'All playlists', [...lists, ...library.short].map(list => [list.key, list.title, list.ids.length]));
     const known = new Set(tracks.map(track => track.camelot));
     $('#keys').querySelectorAll('[data-key]').forEach(button => button.classList.toggle('none', !known.has(button.dataset.key)));
     drawLibrary();
