@@ -47,7 +47,9 @@ class Crate:
 
     def scan(self, include_library: bool = False) -> list[CrateFile]:
         """include_library also returns files that sit in the library folder but were not added by MixCrate."""
-        out, seen = [], {t.path for t in self.store.tracks()} if include_library else set()
+        out, seen = [], set()
+        if include_library:
+            seen = {t.path for t in self.store.tracks()} | {str(p) for p, _, track in self.store.also() if track}
         for root in self.folders:
             root = root.expanduser().resolve()
             if not root.is_dir():

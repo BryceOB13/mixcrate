@@ -37,8 +37,9 @@ dependencies = [
 web = ["fastapi>=0.111", "uvicorn>=0.30", "python-multipart>=0.0.9"]
 download = []  # Kept for install compatibility; yt-dlp is a required dependency.
 analysis = ["librosa>=0.10.2"]
+ai = ["anthropic>=2.25"]
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6", "fastapi>=0.111", "uvicorn>=0.30", "python-multipart>=0.0.9"]
+dev = ["pytest>=8", "ruff>=0.6", "anthropic>=2.25", "fastapi>=0.111", "uvicorn>=0.30", "python-multipart>=0.0.9"]
 [project.urls]
 Homepage = "https://github.com/BryceOB13/mixcrate"
 Repository = "https://github.com/BryceOB13/mixcrate"

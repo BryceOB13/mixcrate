@@ -87,8 +87,7 @@ class Provider(ABC):
     def search(self, query: str, limit: int = 10) -> list[TrackIntent]
 
 class Organizer(ABC):
-    def path_for(self, intent, ext, quality) -> Path
-    def ensure_release_folder(self, intent) -> Path
+    def path_for(self, intent, ext, quality="", analysis=None, playlist="", origin=None) -> Path
     def write_metadata(self, path, intent, analysis) -> None
     def write_playlist(self, path, entries) -> None
 ```
@@ -154,6 +153,20 @@ Results are cached by a hash of the encoded audio packets, so retagging keeps th
 
 ## Folder layout and naming
 
+`layouts.py` holds the ready-made structures: a folder template, a file template, and whether covers,
+lyrics, playlists and JSON files go beside the music. `layout: custom` uses the templates under
+`naming`. With no `layout` set, templates you have changed are used, and otherwise `playlist`.
+
+- A playlist's folder is claimed once and kept, even when the playlist is renamed at its source. Two
+  playlists with one title get two folders. Loose tracks go in `Singles`.
+- Each track has one home file. In structures with `{playlist}`, the other playlists it is in get a
+  hard link to it, or a copy on disks without links. The `also` table lists them.
+- `Pipeline.arrange` moves a library into the structure in use. It never writes over a file, and
+  playlists and saved sets are pointed at the new places.
+- `origins.py` keeps how, when and where each track arrived, and writes `MixCrate library.csv`.
+
+The `artist` structure:
+
     MixCrate/{primary_artist}/{release_type}/{year} - {album}/
       {disc:02d}-{track:02d} - {artist} - {title} [{quality}].{ext}
       cover.jpg  metadata.json  analysis.json  playlist.m3u8  <track>.lrc
@@ -161,6 +174,10 @@ Results are cached by a hash of the encoded audio packets, so retagging keeps th
 - `<...>` marks an optional section, dropped when any field in it is empty. The
   default is `<{disc:02d}-{track:02d} - >{artist} - {title}< [{quality}]>.{ext}`.
   yt-dlp-style `%(title)s` fields also work.
+- Fields: `playlist`, `primary_artist`, `album_artist`, `artist`, `title`, `album`, `release_type`,
+  `year`, `release_date`, `track`, `disc`, `genre`, `isrc`, `source`, `id`, `order`, `quality`, `ext`,
+  and from the analysis `bpm`, `tempo` (a range such as `120-129`) and `camelot`. `month` is when the
+  track was added.
 - `metadata.json` and `analysis.json` hold every track in the folder, keyed by filename.
 - Lyrics are `<track>.lrc` in shared folders because players look for that name, and
   `lyrics.lrc` in the per-track layout.
@@ -174,16 +191,20 @@ Results are cached by a hash of the encoded audio packets, so retagging keeps th
 
 ## The web page
 
-`mixcrate web` serves one page from `src/mixcrate/ui/`: `index.html`, `app.css` and `app.js`,
-with no build step. The page talks to a small JSON API:
+`mixcrate web` serves one page from `src/mixcrate/ui/`: `index.html`, `app.css` and four scripts,
+with no build step. `app.js` is the Add music tab and the helpers, `parts.js` the player, sliders and
+dragging the other tabs share, `library.js` the Library and `set.js` the set editor. The page talks to a small JSON API:
 
 | Route | What it does |
 |---|---|
 | `POST /api/preview` | Read a link and say what would happen to each track |
 | `POST /api/jobs`, `GET /api/jobs/{id}`, `POST /api/jobs/{id}/stop` | Download a link's tracks, follow progress, stop |
 | `GET /api/setup`, `POST /api/library-folder`, `POST /api/check-folders` | Where music is saved and which folders are checked |
-| `GET /api/library`, `GET /api/tracks/{id}/file` | Browse the library and fetch a file |
-| `POST /api/plan` | Order tracks into a set |
+| `POST /api/layout`, `POST /api/layout/preview`, `POST /api/arrange` | Choose a folder structure, see what a template makes, move saved tracks into it |
+| `GET /api/library`, `GET /api/playlists` | Every track, and the playlists they came in |
+| `GET /api/tracks/{id}/file`, `/audio`, `/cover` | Fetch a file, play it, show its picture |
+| `GET /api/planners`, `POST /api/plan` | What can plan a set, and a planned set with a grade for every pair of tracks |
+| `POST /api/plan/check`, `POST /api/plan/save` | Explain a set in a new order, save it as a playlist |
 | `GET /api/artists`, `POST /api/profiles` | Artist profiles |
 
 The browser startup path constructs `App` with `download=True`; the quick start and Docker image

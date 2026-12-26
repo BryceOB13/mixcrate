@@ -124,7 +124,7 @@ def web(jpeg) -> FakeWeb:
 def cfg(tmp_path, songs) -> Config:
     shutil.copytree(songs, tmp_path / "crate")
     return Config.model_validate({
-        "library_path": tmp_path / "library", "crate_folders": [tmp_path / "crate"],
+        "library_path": tmp_path / "library", "layout": "artist", "crate_folders": [tmp_path / "crate"],
         "network": {"requests_per_second": 10000, "retries": 2}, "analysis": {"backend": "builtin"},
         "spotify": {"client_id": "i", "client_secret": "s"}, "soundcloud": {"client_id": "i", "client_secret": "s"},
         "youtube": {"api_key": "k"}})

@@ -48,7 +48,7 @@ def test_bad_template_is_a_config_error(tmp_path):
 
 
 def test_paths(tmp_path):
-    org = LibraryOrganizer(Config(library_path=tmp_path))
+    org = LibraryOrganizer(Config(library_path=tmp_path, layout="artist"))
     rel = lambda i: org.path_for(i, "flac", "FLAC").relative_to(tmp_path.resolve()).as_posix()
     assert rel(T(album="LP", release_type="album", release_date="2020-01-01", disc_number=2, track_number=3)) == \
         "Artist/album/2020 - LP/02-03 - Artist - Song [FLAC].flac"

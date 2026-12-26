@@ -14,7 +14,8 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from . import desktop
+from . import desktop, origins
+from .advisor import BUILT_IN
 from .app import App
 from .config import SEARCH_PATHS, Crawl, find_config, load_config
 from .errors import MissingDependency, MixCrateError
@@ -249,30 +250,52 @@ def plan(playlist: Annotated[Optional[str], typer.Option(help="URL, CSV or M3U. 
          target_energy: Annotated[str, typer.Option(help="rising, falling, flat, peak or wave")] = "rising",
          reference: Annotated[Optional[Path], typer.Option(help="Recorded mix to emulate.")] = None,
          limit: Annotated[Optional[int], typer.Option(min=1, help="Maximum tracks.")] = None,
+         planner: Annotated[str, typer.Option(help="Who orders the set. See: mixcrate planners")] = BUILT_IN,
+         brief: Annotated[str, typer.Option(help="What the set is for, in your own words. Read by models.")] = "",
          export: Annotated[Optional[list[Path]], typer.Option(help="Write .m3u8 or Rekordbox .xml. Repeatable.")] = None,
          as_json: Json = False):
     """Order tracks into a set and explain each transition."""
     with app() as a:
-        p = a.plan(playlist, target_energy, limit, reference)
+        p = a.plan(playlist, target_energy, limit, reference, planner, brief)
         written = [str(a.export(p, e)) for e in export or []]
     if as_json:
         steps = [{"position": s.position, "path": s.track.path, "artist": s.track.intent.primary_artist,
                   "title": s.track.intent.title, "bpm": s.track.analysis.bpm, "camelot": s.track.analysis.camelot,
-                  "energy": s.track.analysis.energy, "rationale": s.rationale, "cost": s.cost} for s in p.steps]
-        return emit({"curve": p.curve, "steps": steps, "skipped": p.skipped, "exports": written})
+                  "energy": s.track.analysis.energy, "rationale": s.rationale, "cost": s.cost, "note": s.note} for s in p.steps]
+        return emit({"title": p.title, "planner": p.planner, "message": p.message, "curve": p.curve, "steps": steps, "skipped": p.skipped, "exports": written})
+    if p.message:
+        err.print(f"[yellow]{escape(p.message)}[/]\n", highlight=False)
+    if p.title:
+        out.print(f"[bold]{escape(p.title)}[/]\n", highlight=False)
     for s in p.steps:
-        out.print(f"[bold]{s.position:>2}. {escape(s.track.intent.label)}[/]\n    [dim]{escape(s.rationale)}[/]", highlight=False)
+        note = f"\n    {escape(s.note)}" if s.note else ""
+        out.print(f"[bold]{s.position:>2}. {escape(s.track.intent.label)}[/]{note}\n    [dim]{escape(s.rationale)}[/]",
+                  highlight=False)
     if p.skipped:
         out.print(f"\n[yellow]Not included:[/] {escape(', '.join(p.skipped))}")
     for w in written:
         out.print(f"Wrote {escape(w)}")
 
 
+@cli.command()
+def planners(as_json: Json = False):
+    """List what can plan a set: MixCrate itself, and any model it can reach."""
+    with app() as a:
+        found = a.advisor.choices()
+    if as_json:
+        return emit(found)
+    for c in found:
+        out.print(f"{escape(c['id'])}  [dim]{escape(c['name'])}, {escape(c['where'])}[/]", highlight=False)
+
+
 def track_row(t: LibraryTrack) -> dict:
-    a = t.analysis
+    a, o = t.analysis, origins.of(t)
     return {"id": t.id, "path": t.path, "artist": t.intent.primary_artist, "title": t.intent.title,
+            "artists": t.intent.all_artists or [t.intent.primary_artist], "duration": t.intent.duration or (a and a.duration),
             "album": t.intent.album, "quality": t.quality, "tags": t.intent.tags, "bpm": a and a.bpm,
-            "key": a and a.key, "camelot": a and a.camelot, "energy": a and a.energy, "lufs": a and a.lufs}
+            "key": a and a.key, "camelot": a and a.camelot, "energy": a and a.energy, "lufs": a and a.lufs,
+            "genre": t.intent.genre, "added": o.added, "how": o.how, "source": origins.source_name(o.source), "link": o.link,
+            "came_with": o.list, "original": o.original, "wanted": o.wanted}
 
 
 @library.command("search")
@@ -289,6 +312,13 @@ def library_search(text: Annotated[str, typer.Argument()] = "", bpm_min: Optiona
         table.add_row(*(escape(str(v)) if v is not None else "" for v in
                         (r["artist"], r["title"], r["album"], r["bpm"], r["camelot"], r["energy"])))
     out.print(table)
+
+
+@library.command("arrange")
+def library_arrange(dry_run: Dry = False, as_json: Json = False):
+    """Move everything saved so far into the folder layout that is set in the config."""
+    with app() as a:
+        finish([a.pipeline.arrange(listener(as_json), dry_run)], as_json)
 
 
 @config.command("validate")

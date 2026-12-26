@@ -5,21 +5,23 @@ from pathlib import Path
 
 import httpx
 
+from .advisor import BUILT_IN, Advisor
 from .analysis import Analyzer, TagModel
 from .config import Config
-from .crate import Crate
+from .crate import Crate, intent_from_file
 from .errors import MixCrateError
 from .exports import rekordbox_xml
 from .http import Http
-from .matching import best
+from .matching import best, slug
 from .models import LibraryTrack, Resolved
 from .organizer import LibraryOrganizer, write_atomic
 from .pipeline import Pipeline
-from .planning import Plan, analyze_mix, emulate, plan_set
+from .planning import Plan, analyze_mix, emulate, in_order
 from .providers import (DeezerProvider, DirectProvider, Downloader, InternetArchiveProvider, Registry,
                         SoundCloudProvider, SpotifyProvider, YouTubeProvider)
 from .setlists import ArtistProfile
 from .store import Store
+from .template import sanitize
 
 
 class App:
@@ -45,6 +47,7 @@ class App:
             InternetArchiveProvider(self.http), DirectProvider(self.http, cfg.crawl)], self.downloader)
         self.organizer = LibraryOrganizer(cfg)
         self.analyzer = Analyzer(cfg.analysis, tag_model)
+        self.advisor = Advisor(cfg.planner, transport)
         self.pipeline = Pipeline(cfg, self.store, self.http, self.registry, self.organizer,
                                  Crate(cfg.crate_folders, self.store, cfg.library), self.analyzer)
 
@@ -67,6 +70,17 @@ class App:
     def artist_tags(self) -> dict[str, list[str]]:
         return {a["artist_name"].lower(): a["tags"] for a in self.store.artists() if a["tags"]}
 
+    def missing(self) -> list[dict]:
+        """Songs on the lists pulled so far that are not here. Lists pulled before outcomes were kept say nothing
+        about songs found in the checked folders, so those are looked up by name among the files seen there."""
+        songs = self.store.missing()
+        if not any(s["status"] == "unknown" for s in songs):
+            return songs
+        seen: dict[str, list[Path]] = {}
+        for path, tags in self.store.crate_files():
+            seen.setdefault(slug(intent_from_file(path, tags).label), []).append(path)
+        return [s for s in songs if s["status"] != "unknown" or not any(p.is_file() for p in seen.get(slug(s["label"]), []))]
+
     def tracks_for(self, resolved: Resolved) -> tuple[list[LibraryTrack], list[str]]:
         """Library tracks for a playlist or setlist, and labels of those not in the library."""
         found, missing, library = [], [], self.store.tracks()
@@ -83,9 +97,12 @@ class App:
         return found, missing
 
     def plan(self, playlist: str | None = None, curve: str = "rising", limit: int | None = None,
-             reference: Path | None = None) -> Plan:
+             reference: Path | None = None, planner: str = BUILT_IN, brief: str = "",
+             ids: list[int] | None = None) -> Plan:
         missing: list[str] = []
-        if playlist:
+        if ids is not None:
+            tracks = [t for t in map(self.store.by_id, dict.fromkeys(ids)) if t]
+        elif playlist:
             tracks, missing = self.tracks_for(self.registry.resolve(playlist))
             if not tracks:
                 raise MixCrateError("None of that playlist is in the library yet.",
@@ -97,9 +114,28 @@ class App:
                 raise MixCrateError(f"Reference mix not found: {reference}")
             plan = emulate(analyze_mix(reference.expanduser(), self.analyzer), tracks)
         else:
-            plan = plan_set(tracks, curve, limit)
+            plan = self.advisor.plan(planner, tracks, curve, limit, brief)
         plan.skipped += missing
         return plan
+
+    def sequence(self, ids: list[int]) -> Plan:
+        """A plan for library tracks in the order given. Tracks that are gone are left out."""
+        found = [t for t in map(self.store.by_id, dict.fromkeys(ids)) if t and t.analysis]
+        gone = len(set(ids)) - len(found)
+        return in_order(found, message=f"{gone} track{'s are' if gone > 1 else ' is'} not in the library any more."
+                        if gone else None)
+
+    def save_set(self, name: str, ids: list[int], replace: Path | None = None) -> Path:
+        """Write an ordered set as a playlist. Another set with this name is kept unless it is the one to `replace`."""
+        folder, plan = self.cfg.library / "playlists" / "sets", self.sequence(ids)
+        if not plan.steps:
+            raise MixCrateError("There are no tracks in this set to save.")
+        base = sanitize(name) or "Set"
+        path, n = folder / f"{base}.m3u8", 1
+        while path.exists() and path != replace:
+            n += 1
+            path = folder / f"{base} ({n}).m3u8"
+        return self.export(plan, path)
 
     def export(self, plan: Plan, path: Path) -> Path:
         path = path.expanduser().resolve()

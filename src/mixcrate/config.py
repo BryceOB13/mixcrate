@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Literal
 
+import httpx
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -22,7 +23,11 @@ ENV_KEYS = {
     "MIXCRATE_SOUNDCLOUD_CLIENT_SECRET": ("soundcloud", "client_secret"),
     "MIXCRATE_SOUNDCLOUD_ACCESS_TOKEN": ("soundcloud", "access_token"),
     "MIXCRATE_YOUTUBE_API_KEY": ("youtube", "api_key"),
+    "MIXCRATE_PLANNER_URL": ("planner", "base_url"),
+    "MIXCRATE_PLANNER_MODEL": ("planner", "model"),
+    "MIXCRATE_PLANNER_API_KEY": ("planner", "api_key"),
     "MIXCRATE_LIBRARY": ("library_path",),
+    "MIXCRATE_LAYOUT": ("layout",),
     "MIXCRATE_PROXY": ("network", "proxy"),
 }
 
@@ -49,6 +54,7 @@ class Naming(Strict):
     folder: str = DEFAULT_FOLDER
     file: str = DEFAULT_FILE
     per_track_folder: bool = False
+    extras: bool = True  # with your own layout: covers, lyrics, playlists and JSON files beside the music
 
     @field_validator("folder", "file")
     @classmethod
@@ -99,6 +105,25 @@ class Download(Strict):
         return v or ["youtube", "soundcloud"]
 
 
+class Planner(Strict):
+    """Models that can plan a set. Ones running on this computer are found without any settings."""
+    claude_model: str = "claude-opus-5-6"
+    base_url: str | None = None  # any service with an OpenAI-style API, up to and including /v1
+    model: str | None = None
+    api_key: str | None = Field(default=None, repr=False)
+
+    @field_validator("base_url")
+    @classmethod
+    def _address(cls, v: str | None) -> str | None:
+        if v and not re.match(r"https?://[^/\s]+", v):
+            raise ValueError("must start with http:// or https://")
+        try:
+            httpx.URL(v or "")
+        except httpx.InvalidURL as e:
+            raise ValueError(f"is not a valid address: {e}") from e
+        return v and v.rstrip("/")
+
+
 class Crawl(Strict):
     depth: int = Field(default=2, ge=0, le=10)
     max_pages: int = Field(default=200, ge=1, le=5000)
@@ -112,11 +137,14 @@ class Config(Strict):
     crate_folders: list[Path] = Field(default_factory=list)
     quality: Literal["best", "mp3-320", "lossless"] = "best"
     match_threshold: float = Field(default=80, ge=50, le=100)
+    # How the library is split into folders. Left out: templates of your own under naming, else playlist.
+    layout: Literal["playlist", "artist", "genre", "tempo", "key", "month", "flat", "custom"] | None = None
     naming: Naming = Field(default_factory=Naming)
     network: Network = Field(default_factory=Network)
     analysis: AnalysisOptions = Field(default_factory=AnalysisOptions)
     crawl: Crawl = Field(default_factory=Crawl)
     download: Download = Field(default_factory=Download)
+    planner: Planner = Field(default_factory=Planner)
     spotify: OAuthCredentials = Field(default_factory=OAuthCredentials)
     soundcloud: OAuthCredentials = Field(default_factory=OAuthCredentials)
     youtube: YouTubeCredentials = Field(default_factory=YouTubeCredentials)
@@ -161,7 +189,7 @@ def _end(node: yaml.Node) -> int:
     return _end(last[1] if isinstance(last, tuple) else last)
 
 
-def save_setting(path: Path, key: str, value: str | list[str]) -> None:
+def save_setting(path: Path, key: str, value: str | list[str] | dict) -> None:
     """Change one top-level setting in the config file, keeping the rest of it and its comments."""
     text = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
     new = f"{key}: {json.dumps(value, ensure_ascii=False)}"  # JSON is valid YAML
